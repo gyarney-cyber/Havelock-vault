@@ -215,13 +215,29 @@ def _setup_token() -> str:
     if configured:
         return configured
     try:
-        from server_setup import load_or_create_secrets, secrets_path
+        from server_setup import (
+            discover_server_data_dir,
+            load_or_create_secrets,
+            secrets_path,
+            setup_token_marker,
+        )
 
+        marker = setup_token_marker()
+        if marker.is_file():
+            saved = marker.read_text(encoding="utf-8").strip()
+            if saved:
+                return saved
+        discover_server_data_dir()
         if secrets_path().exists():
             return str(load_or_create_secrets().get("setupToken") or "")
     except (OSError, ImportError, ValueError, json.JSONDecodeError):
         return ""
     return ""
+
+
+def register_desktop_device(email: str) -> dict:
+    """Trust this desktop with the sync server. Uses the setup token when needed."""
+    return _device_for(email)
 
 
 def _device_for(email: str) -> dict:

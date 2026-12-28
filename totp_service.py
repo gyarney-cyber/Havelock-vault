@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from urllib.parse import parse_qs, urlparse
 
 import pyotp
 import qrcode
@@ -27,6 +28,21 @@ def qr_png(uri: str) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def secret_from_input(value: str) -> str:
+    """Accept a base32 secret or an otpauth:// URI from an authenticator setup."""
+    text = value.strip()
+    if not text:
+        return ""
+    if text.lower().startswith("otpauth://"):
+        try:
+            query = parse_qs(urlparse(text).query)
+            raw = (query.get("secret") or [""])[0]
+            return raw.replace(" ", "").upper()
+        except (ValueError, IndexError):
+            return ""
+    return text.replace(" ", "").upper()
 
 
 def current_code(secret: str) -> str:

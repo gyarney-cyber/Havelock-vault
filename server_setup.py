@@ -8,6 +8,7 @@ import secrets
 import socket
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
+import sys
 from pathlib import Path
 
 from cryptography import x509
@@ -16,12 +17,103 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 
+def desktop_config_dir() -> Path:
+    from platformdirs import user_data_path
+
+    return user_data_path("HAVELOCKVault", "HAVELOCK")
+
+
+def server_data_marker() -> Path:
+    return desktop_config_dir() / "server-data-dir"
+
+
+def setup_token_marker() -> Path:
+    return desktop_config_dir() / "setup-token"
+
+
+def remember_server_data_dir(path: Path) -> Path:
+    """Remember the folder that holds server-secrets.json for the desktop .app."""
+    directory = path.resolve()
+    if directory.name == "server-secrets.json":
+        directory = directory.parent
+    secrets_file = directory / "server-secrets.json"
+    if not secrets_file.is_file():
+        raise ValueError("server-secrets.json was not found in that folder.")
+    marker = server_data_marker()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(f"{directory}\n", encoding="utf-8")
+    marker.chmod(0o600)
+    os.environ["HAVELOCK_DATA_DIR"] = str(directory)
+    return directory
+
+
+def remember_setup_token(token: str) -> None:
+    cleaned = token.strip()
+    if not cleaned:
+        raise ValueError("The setup token cannot be empty.")
+    marker = setup_token_marker()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(cleaned + "\n", encoding="utf-8")
+    marker.chmod(0o600)
+
+
+def discover_server_data_dir() -> Path | None:
+    """Find self-hosted server data for a packaged desktop build."""
+    marker = server_data_marker()
+    if marker.is_file():
+        try:
+            saved = Path(marker.read_text(encoding="utf-8").strip())
+        except OSError:
+            saved = None
+        if saved and (saved / "server-secrets.json").is_file():
+            os.environ.setdefault("HAVELOCK_DATA_DIR", str(saved))
+            return saved
+
+    candidates: list[Path] = []
+    cwd = Path.cwd()
+    candidates.extend(
+        (
+            cwd / "data",
+            cwd / "python-password-manager" / "data",
+            cwd.parent / "data",
+        )
+    )
+    home = Path.home()
+    candidates.append(
+        home
+        / "Documents"
+        / "GENAI-ENGINEERING"
+        / "python-development"
+        / "python-password-manager"
+        / "data"
+    )
+    module_root = Path(__file__).resolve().parent
+    candidates.extend((module_root / "data", module_root / "api" / "data"))
+    seen: set[Path] = set()
+    for path in candidates:
+        try:
+            resolved = path.expanduser().resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if (resolved / "server-secrets.json").is_file():
+            remember_server_data_dir(resolved)
+            return resolved
+    return None
+
+
 def data_dir() -> Path:
     configured = os.environ.get("HAVELOCK_DATA_DIR", "").strip()
     if configured:
         return Path(configured)
     if os.environ.get("HAVELOCK_IN_DOCKER") == "1":
         return Path("/app/api/data")
+    if getattr(sys, "frozen", False):
+        discovered = discover_server_data_dir()
+        if discovered is not None:
+            return discovered
     mounted = Path(__file__).resolve().parent.joinpath("api", "data")
     if mounted.exists():
         return mounted

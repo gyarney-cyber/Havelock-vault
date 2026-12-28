@@ -61,7 +61,13 @@ from vault_sync import (
     publish_session_command,
     sync_desktop_vault,
 )
-from totp_service import current_code, qr_png
+from totp_service import (
+    current_code,
+    new_totp_secret,
+    provisioning_uri,
+    qr_png,
+    secret_from_input,
+)
 from unlock_sound import play_close, play_key, play_open, play_unlock
 from vault_store import VaultStore, VaultStoreError
 
@@ -613,7 +619,7 @@ class PasswordManagerApp(ctk.CTk):
             self._totp_job = None
 
         def tick() -> None:
-            secret = self.item_totp_var.get().strip()
+            secret = secret_from_input(self.item_totp_var.get())
             code = current_code(secret) if secret else ""
             self.item_totp_live_var.set(code)
             if self.form_frame is not None and self.form_frame.winfo_exists():
@@ -1303,22 +1309,35 @@ class PasswordManagerApp(ctk.CTk):
             image=self._account_mark("", "HAVELOCK", 28),
         )
         self._totp_mark.pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(factor_label, text="Item 2FA", text_color=MUTED).pack(side="left")
+        ctk.CTkLabel(
+            factor_label, text="Item authenticator", text_color=MUTED
+        ).pack(side="left")
         totp_row = ctk.CTkFrame(self.form_frame, fg_color="transparent")
         totp_row.grid(row=8, column=1, sticky="ew", padx=8, pady=8)
         totp_row.grid_columnconfigure(0, weight=1)
-        self._field(totp_row, textvariable=self.item_totp_var, show="*").grid(
-            row=0, column=0, sticky="ew"
+        self._item_totp_entry = self._field(
+            totp_row,
+            textvariable=self.item_totp_var,
+            show="*",
+            placeholder_text="Setup key or otpauth:// link",
         )
+        self._item_totp_entry.grid(row=0, column=0, sticky="ew")
+        self._item_totp_entry.bind("<FocusOut>", self._normalize_item_totp_secret)
         ctk.CTkLabel(
             totp_row,
             textvariable=self.item_totp_live_var,
             font=ctk.CTkFont(size=18, weight="bold"),
             text_color=ACCENT,
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self._btn(self.form_frame, "Code", self._copy_item_code, width=72).grid(
-            row=8, column=2, padx=(0, 20), pady=8
+        totp_actions = ctk.CTkFrame(self.form_frame, fg_color="transparent")
+        totp_actions.grid(row=8, column=2, padx=(0, 12), pady=8, sticky="n")
+        self._btn(totp_actions, "Code", self._copy_item_code, width=72).pack(
+            fill="x", pady=(0, 4)
         )
+        self._btn(
+            totp_actions, "New", self._generate_item_totp_secret, width=72
+        ).pack(fill="x", pady=(0, 4))
+        self._btn(totp_actions, "QR", self._show_item_totp_qr, width=72).pack(fill="x")
 
         ctk.CTkLabel(self.form_frame, text="Notes", text_color=MUTED).grid(
             row=9,
@@ -1734,7 +1753,7 @@ class PasswordManagerApp(ctk.CTk):
                     password=self.password_var.get(),
                     url=self._normalize_url(self.url_var.get()),
                     uris=self._parse_uris(self.uris_var.get()),
-                    totp_secret=self.item_totp_var.get().strip(),
+                    totp_secret=secret_from_input(self.item_totp_var.get()),
                     email_alias=alias,
                     notes=notes,
                 )
@@ -1747,7 +1766,7 @@ class PasswordManagerApp(ctk.CTk):
                     password=self.password_var.get(),
                     url=self._normalize_url(self.url_var.get()),
                     uris=self._parse_uris(self.uris_var.get()),
-                    totp_secret=self.item_totp_var.get().strip(),
+                    totp_secret=secret_from_input(self.item_totp_var.get()),
                     email_alias=alias,
                     notes=notes,
                     password_set_at=utc_now(),
@@ -1857,9 +1876,43 @@ class PasswordManagerApp(ctk.CTk):
         parts = value.replace("\n", ",").split(",")
         return [self._normalize_url(part) for part in parts if part.strip()]
 
+    def _normalize_item_totp_secret(self, _event: tk.Event | None = None) -> None:
+        parsed = secret_from_input(self.item_totp_var.get())
+        if parsed != self.item_totp_var.get().strip():
+            self.item_totp_var.set(parsed)
+        self._schedule_totp_tick()
+
+    def _generate_item_totp_secret(self) -> None:
+        self.item_totp_var.set(new_totp_secret())
+        self._schedule_totp_tick()
+        self.status_var.set("New item authenticator secret created. Save the login.")
+
+    def _show_item_totp_qr(self) -> None:
+        secret = secret_from_input(self.item_totp_var.get())
+        if not secret:
+            self.status_var.set("Add an item authenticator secret first.")
+            return
+        label = self.service_var.get().strip() or "Login"
+        uri = provisioning_uri(secret, label)
+        popup = ctk.CTkToplevel(self)
+        popup.title("Item authenticator QR")
+        popup.geometry("360x420")
+        self._style_popup(popup, "Authenticator")
+        ctk.CTkLabel(
+            popup,
+            text="Scan with your authenticator app.",
+            text_color=MUTED,
+        ).pack(padx=16, pady=(16, 8))
+        image = ctk.CTkImage(
+            light_image=Image.open(io.BytesIO(qr_png(uri))),
+            size=(240, 240),
+        )
+        popup._totp_qr = image
+        ctk.CTkLabel(popup, image=image, text="").pack(pady=8)
+
     def _copy_item_code(self) -> None:
         """Copy the current TOTP code for this item. The secret stays in the vault."""
-        code = current_code(self.item_totp_var.get().strip())
+        code = current_code(secret_from_input(self.item_totp_var.get()))
         if not code:
             self.status_var.set("Add an item authenticator secret first.")
             return
@@ -2944,6 +2997,140 @@ class PasswordManagerApp(ctk.CTk):
 
         refresh()
 
+    def _build_server_bootstrap_card(
+        self,
+        parent: ctk.CTkFrame,
+        email: str,
+        *,
+        on_ready: callable,
+    ) -> None:
+        from device_store import load_or_create_device
+        from server_setup import (
+            discover_server_data_dir,
+            remember_server_data_dir,
+            remember_setup_token,
+            setup_token_marker,
+        )
+        from vault_sync import register_desktop_device
+
+        device = load_or_create_device()
+        needs_bootstrap = not device.get("deviceId") or device.get("email") != email
+        server_dir = discover_server_data_dir()
+        if not needs_bootstrap and server_dir is not None:
+            ctk.CTkLabel(
+                parent,
+                text=f"Sync server data: {server_dir}",
+                text_color=NAV_MUTED,
+                wraplength=640,
+                justify="left",
+            ).pack(anchor="w", padx=12, pady=4)
+            return
+
+        card = ctk.CTkFrame(parent, fg_color=FIELD, corner_radius=12)
+        card.pack(fill="x", padx=12, pady=8)
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(fill="x", padx=16, pady=16)
+        ctk.CTkLabel(
+            inner,
+            text="First device setup",
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color=TEXT,
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            inner,
+            text=(
+                "This desktop must register with your self-hosted server using the setup token "
+                "from data/server-secrets.json (created by ./up.sh)."
+            ),
+            text_color=MUTED,
+            wraplength=640,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 12))
+
+        token_var = tk.StringVar()
+        if setup_token_marker().is_file():
+            try:
+                token_var.set(setup_token_marker().read_text(encoding="utf-8").strip())
+            except OSError:
+                pass
+
+        path_row = ctk.CTkFrame(inner, fg_color="transparent")
+        path_row.pack(fill="x", pady=(0, 8))
+        path_label = ctk.CTkLabel(
+            path_row,
+            text=(
+                f"Server data: {server_dir}"
+                if server_dir
+                else "Server data: not linked yet"
+            ),
+            text_color=MUTED,
+            wraplength=420,
+            justify="left",
+        )
+        path_label.pack(side="left", fill="x", expand=True)
+
+        def pick_server_data() -> None:
+            chosen = filedialog.askopenfilename(
+                title="Select server-secrets.json",
+                filetypes=[("Server secrets", "server-secrets.json"), ("JSON", "*.json")],
+            )
+            if not chosen:
+                return
+            try:
+                directory = remember_server_data_dir(Path(chosen))
+            except ValueError as exc:
+                messagebox.showerror("Server data", str(exc))
+                return
+            path_label.configure(text=f"Server data: {directory}")
+            token = ""
+            try:
+                import json
+
+                payload = json.loads((directory / "server-secrets.json").read_text())
+                token = str(payload.get("setupToken") or "")
+            except (OSError, json.JSONDecodeError, ValueError):
+                token = ""
+            if token:
+                token_var.set(token)
+                remember_setup_token(token)
+
+        self._btn(path_row, "Browse…", pick_server_data, width=96, height=32).pack(
+            side="right"
+        )
+
+        token_row = ctk.CTkFrame(inner, fg_color="transparent")
+        token_row.pack(fill="x", pady=(0, 8))
+        token_row.grid_columnconfigure(0, weight=1)
+        self._field(
+            token_row,
+            textvariable=token_var,
+            placeholder_text="Setup token",
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        bootstrap_status = ctk.CTkLabel(inner, text="", text_color=MUTED, wraplength=640)
+        bootstrap_status.pack(anchor="w", pady=(4, 0))
+
+        def register_desktop() -> None:
+            try:
+                remember_setup_token(token_var.get())
+            except ValueError as exc:
+                bootstrap_status.configure(text=str(exc))
+                return
+            try:
+                register_desktop_device(email)
+            except VaultSyncError as exc:
+                bootstrap_status.configure(text=str(exc))
+                return
+            bootstrap_status.configure(text="This desktop is registered with the server.")
+            on_ready()
+
+        self._btn(
+            inner,
+            "Register this desktop",
+            register_desktop,
+            role="primary",
+            height=40,
+        ).pack(anchor="w", pady=(8, 0))
+
     def _pair_email(self) -> str:
         email = self.store.data.billing_email.strip().lower() or self._trust_email()
         if email:
@@ -2990,6 +3177,9 @@ class PasswordManagerApp(ctk.CTk):
             )
             container = ctk.CTkFrame(shell, fg_color="transparent")
             container.pack(fill="both", expand=True)
+
+        bootstrap_slot = ctk.CTkFrame(container, fg_color="transparent")
+        bootstrap_slot.pack(fill="x", padx=8, pady=(0, 4))
 
         ctk.CTkLabel(
             container,
@@ -3044,6 +3234,15 @@ class PasswordManagerApp(ctk.CTk):
                 status.configure(text=str(exc))
                 return
             refresh()
+
+        def rebuild_bootstrap() -> None:
+            for child in bootstrap_slot.winfo_children():
+                child.destroy()
+            self._build_server_bootstrap_card(
+                bootstrap_slot, email, on_ready=lambda: (rebuild_bootstrap(), refresh())
+            )
+
+        rebuild_bootstrap()
 
         if self._use_lock_shell:
             ctk.CTkButton(
