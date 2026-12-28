@@ -1,0 +1,78 @@
+{
+  "format": "hv1",
+  "masterPassword": "audit-vector-password",
+  "recoveryCodes": [
+    "56T8-10V6-PNSF-Z325-8XW1-SAM3-V5",
+    "5FMH-NCRM-5F8M-5QWS-23QF-DDMN-MA"
+  ],
+  "userId": "ada@example.com",
+  "vaultId": "vaultvector01",
+  "uvkSha256": "6b6e372f70fa7c1c93b32da38650ff1f3a84710bcfa8b11c4a6d8c3ee5f68aed",
+  "envelope": {
+    "format": "hv1",
+    "userId": "ada@example.com",
+    "vaultId": "vaultvector01",
+    "revision": 1,
+    "updatedAt": "2026-12-28T06:16:29.664502Z",
+    "passwordWrappedUvk": {
+      "kdf": "argon2id",
+      "memoryKib": 65536,
+      "timeCost": 3,
+      "parallelism": 4,
+      "salt": "sBU2Uzr9WTGKpIamWpCRAA==",
+      "nonce": "lb5v1aCjko+ntQMy",
+      "ciphertext": "ff0UU2z4MbUZmxbMVllIRSAhkS/vZsOf8DMgiKGV/q6y5hZpt8vqg2m0EH43vxfa"
+    },
+    "recoveryWrappedUvk": [
+      {
+        "id": "6a592109137645699a13de821463b8d2",
+        "kdf": "argon2id",
+        "memoryKib": 65536,
+        "timeCost": 3,
+        "parallelism": 4,
+        "salt": "LGa/TlBQzbn6GaDNu6hJuQ==",
+        "nonce": "AvBP+h/NzJS8E46i",
+        "ciphertext": "e7Owqyv7+acYI+K7B/HnHJAfBTS904+vjt/lxxqwX/b/XzGy9QNxAvwCulBMB8Ow"
+      },
+      {
+        "id": "27c15bc48f6548789bf74cef823450eb",
+        "kdf": "argon2id",
+        "memoryKib": 65536,
+        "timeCost": 3,
+        "parallelism": 4,
+        "salt": "tHJicnRDoaCnaaGwRhO4fQ==",
+        "nonce": "YVORGovuZILDEqup",
+        "ciphertext": "HOOO9jmhZVPlWzylZUN+d+WzzYjoenlJL9AQY84ge3pLJUp0/oQH8LLDm9XtoblG"
+      }
+    ],
+    "collections": [],
+    "devices": [],
+    "auditHead": "",
+    "meta": {
+      "nonce": "MWTfQG/TincswELy",
+      "ciphertext": "qiHrYENKZPriB1FBApxxRwhJ+RQaG+ZYnemyUHJ4MBMwhqoVOcV4S4K2KeBbtBHAMfcIZVaaI67dm9isKqSMLkUoGnHxj1oSmEMfYOALstWofqRBiLri5VCc1Re2"
+    },
+    "items": [
+      {
+        "id": "acct-1",
+        "revision": 1,
+        "deleted": false,
+        "nonce": "c0cdH7hCkjPMfO6D",
+        "ciphertext": "NGqr0dyq+uGDa+wm/oV/HXTat28ZmvG+lIzRzFtxsVZEGWq4ud66l/36T7WnSeTPcmOIRdhjgQ0Prp9CS3YR5MxcnmoUd2HHXpjUxoJ0ZGmujeBoKHBGO9v8S4Xzu1HIWKXY3Iqy54Mb3JyHSGD2rW5qAbZSKWjHVMC1HBedkWdy2RLJsYs0vAkXNFhmd747717Du56JSBDJ8BaYZ17ULUtCmntPRHJtOHnjgwLN/6QAJwRVYX3Zqv3udsfKtCv1pBM/8EeduzsFplJiPNpHdj0G2dEhlBDS0EAnz56E/Yy3eznJ"
+      }
+    ]
+  },
+  "openedAccount": {
+    "id": "acct-1",
+    "notes": "",
+    "password": "stored-locally",
+    "service": "Mail",
+    "totpSecret": "",
+    "updatedAt": "2026-12-20T00:00:00Z",
+    "uris": [
+      "https://mail.example"
+    ],
+    "url": "https://mail.example",
+    "username": "ada@example.com"
+  }
+}

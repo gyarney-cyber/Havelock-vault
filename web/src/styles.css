@@ -1,0 +1,749 @@
+:root {
+  color: #fafafa;
+  background: #09090b;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  --bg: #09090b;
+  --panel: #111113;
+  --panel-2: #18181b;
+  --line: rgba(255, 255, 255, 0.08);
+  --text: #fafafa;
+  --muted: #a1a1aa;
+  --accent: #7c6cf5;
+  --accent-ink: #fafafa;
+  --danger: #fb7185;
+  --track: #27272a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background:
+    radial-gradient(900px 420px at 80% -10%, rgba(124, 108, 245, 0.22), transparent 60%),
+    var(--bg);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  border: 0;
+  border-radius: 10px;
+  padding: 0.78rem 1rem;
+  color: var(--accent-ink);
+  background: var(--accent);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.78rem 0.9rem;
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+textarea {
+  min-height: 7rem;
+  resize: vertical;
+}
+
+label,
+.field {
+  display: grid;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.app-shell {
+  width: min(1080px, 100%);
+  margin: 0 auto;
+  padding: 1rem 1rem 3rem;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.4rem 0 1rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  font-size: 0.82rem;
+}
+
+.site {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 46rem;
+}
+
+.download-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.download {
+  display: grid;
+  gap: 0.35rem;
+  border: 1px solid rgba(124, 108, 245, 0.35);
+  border-radius: 16px;
+  padding: 1rem 1.05rem;
+  color: var(--text);
+  background: rgba(17, 17, 19, 0.78);
+  text-decoration: none;
+}
+
+.download span,
+.setup span {
+  color: var(--muted);
+}
+
+.setup {
+  display: grid;
+  gap: 0.85rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.setup li {
+  display: grid;
+  gap: 0.2rem;
+  counter-increment: step;
+}
+
+.setup li::before {
+  content: counter(step);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: url("/havelock-mark.png") center / cover no-repeat;
+}
+
+.top-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.top-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.top-actions .compact {
+  margin-left: 0;
+}
+
+.intro h1,
+.panel h2 {
+  margin: 0.2rem 0 0;
+  letter-spacing: -0.04em;
+}
+
+.intro h1 {
+  font-size: clamp(2.1rem, 5vw, 3.4rem);
+  line-height: 0.98;
+  max-width: 12ch;
+}
+
+.lede,
+.hint {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.lede {
+  max-width: 42rem;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  border: 1px solid rgba(124, 108, 245, 0.4);
+  border-radius: 14px;
+  padding: 0.75rem 0.9rem;
+  color: #ddd6fe;
+  background: rgba(17, 17, 19, 0.72);
+  backdrop-filter: blur(16px);
+}
+
+.status.error {
+  border-color: rgba(255, 107, 107, 0.45);
+  color: #ffd0d0;
+  background: rgba(255, 107, 107, 0.1);
+}
+
+.panel {
+  border: 1px solid rgba(124, 108, 245, 0.22);
+  border-radius: 20px;
+  padding: 1.1rem;
+  background: rgba(17, 17, 19, 0.78);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(18px);
+}
+
+.panel.quiet {
+  background: rgba(24, 24, 27, 0.72);
+}
+
+.stack {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.stage {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.narrow {
+  max-width: 520px;
+}
+
+.two-column,
+.vault-layout {
+  display: grid;
+  gap: 1rem;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.row.spread {
+  justify-content: space-between;
+}
+
+.row input {
+  min-width: 0;
+  flex: 1;
+}
+
+.secondary,
+.ghost {
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.danger {
+  color: #2a0909;
+  background: var(--danger);
+}
+
+.danger-text {
+  color: var(--danger);
+  background: transparent;
+}
+
+.compact {
+  width: auto;
+  white-space: nowrap;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text);
+  font-size: 0.92rem;
+}
+
+.check input {
+  width: 1rem;
+  height: 1rem;
+}
+
+.recovery-key {
+  display: block;
+  overflow-wrap: anywhere;
+  border: 1px solid rgba(124, 108, 245, 0.45);
+  border-radius: 12px;
+  padding: 1rem;
+  color: #ede9fe;
+  background: #161326;
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0.75rem;
+}
+
+.account-list {
+  display: grid;
+  gap: 0.45rem;
+  max-height: min(52vh, 520px);
+  overflow: auto;
+}
+
+.account-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.45rem 0.45rem 0.45rem 0.7rem;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  text-align: left;
+  font-weight: 500;
+}
+
+.account-main {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0.2rem 0;
+  color: var(--text);
+  background: transparent;
+  text-align: left;
+  font-weight: 500;
+}
+
+.open-select {
+  width: auto;
+  max-width: 9.5rem;
+  padding: 0.45rem 0.55rem;
+  background: var(--panel-2);
+}
+
+.account-card.selected,
+.account-card:hover {
+  background: #221f33;
+  border-color: rgba(124, 108, 245, 0.45);
+}
+
+.account-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.account-copy span,
+.account-card span {
+  color: var(--muted);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avatar,
+.site-mark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 8px;
+  color: #fafafa;
+  background: #111113;
+  font-weight: 800;
+  flex: none;
+  object-fit: cover;
+}
+
+.avatar {
+  background: #111113 url("/havelock-mark.png") center / cover no-repeat;
+}
+
+.account-card .avatar {
+  color: #fafafa;
+}
+
+.compact-mark {
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 5px;
+  font-size: 0.65rem;
+}
+
+.mark-cluster {
+  display: flex;
+  align-items: center;
+}
+
+.mark-cluster .compact-mark + .compact-mark,
+.site-mark.compact-mark,
+.avatar.compact-mark {
+  margin-left: -0.35rem;
+  box-shadow: 0 0 0 2px #111113;
+}
+
+.mark-cluster.pages {
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.page-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: auto;
+  padding: 0.35rem 0.6rem 0.35rem 0.35rem;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-weight: 650;
+}
+
+.page-chip .compact-mark {
+  margin-left: 0;
+}
+
+.product-note {
+  margin: 0.2rem 0 0;
+}
+
+.product-note a {
+  color: #ddd6fe;
+}
+
+.phone-install {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+}
+
+.install-qr {
+  width: 168px;
+  height: 168px;
+  border-radius: 16px;
+  background: #ffffff;
+  padding: 8px;
+}
+
+.install-qr.waiting {
+  background: #18181b;
+}
+
+.install-url {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #ddd6fe;
+  font-size: 0.92rem;
+}
+
+.capture-sheet .phone-install {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.empty {
+  padding: 0.8rem 0.2rem;
+}
+
+.plan-grid {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.plan-card {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 0.9rem 1rem;
+  background: rgba(17, 17, 19, 0.72);
+}
+
+.plan-card h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.plan-price {
+  margin: 0.25rem 0;
+  color: #ddd6fe;
+  font-weight: 700;
+}
+
+.scan-video {
+  display: none;
+  width: 100%;
+  max-height: 180px;
+  border-radius: 12px;
+  background: #000;
+}
+
+.scan-video.live {
+  display: block;
+}
+
+.live-code {
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: 0.18em;
+  font-weight: 800;
+}
+
+.shortcuts {
+  display: none;
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.detail h2 {
+  font-size: 1.55rem;
+}
+
+.strength {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.35rem;
+}
+
+.strength .bar {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--track);
+}
+
+.strength .bar.level-0 {
+  background: var(--danger);
+}
+
+.strength .bar.level-1 {
+  background: #e6b325;
+}
+
+.strength .bar.level-2 {
+  background: var(--accent);
+}
+
+.level {
+  grid-column: 1 / -1;
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.level-2 {
+  color: #ddd6fe;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.factor {
+  margin-top: 1rem;
+}
+
+.live-code {
+  margin: 0;
+  font-size: 2rem;
+  letter-spacing: 0.28em;
+  font-weight: 750;
+}
+
+.capture-sheet {
+  position: fixed;
+  z-index: 20;
+  left: 50%;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 1.5rem));
+  border: 1px solid rgba(124, 108, 245, 0.45);
+  border-radius: 20px;
+  padding: 1.1rem 1.1rem 1.2rem;
+  background: #14121c;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+
+.capture-sheet h2 {
+  margin: 0.2rem 0 0.35rem;
+  letter-spacing: -0.04em;
+}
+
+.legal-links {
+  display: flex;
+  gap: 1rem;
+}
+
+.legal-links a {
+  color: var(--accent);
+}
+
+.phone-login {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.45rem 0.7rem;
+  align-items: center;
+}
+
+.phone-login .account-copy {
+  grid-column: 2;
+}
+
+.phone-login button,
+.phone-login .account-copy + button {
+  grid-column: 1 / -1;
+}
+
+.auth-code {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0.2rem 0 0;
+}
+
+.phone-login .live-code {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+@media (max-width: 720px) {
+  .intro h1 {
+    max-width: none;
+    font-size: 2rem;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  .account-list {
+    max-height: 240px;
+  }
+
+  .row {
+    flex-wrap: wrap;
+  }
+
+  .row.wrap button {
+    flex: 1;
+  }
+
+  .strength .level {
+    white-space: normal;
+  }
+
+  .capture-sheet {
+    max-height: 70vh;
+    overflow: auto;
+  }
+
+  .phone-install {
+    grid-template-columns: 1fr;
+    justify-items: start;
+  }
+
+  .vault-layout .detail {
+    display: none;
+  }
+
+  .vault-layout.editing .sidebar {
+    display: none;
+  }
+
+  .vault-layout.editing .detail {
+    display: grid;
+  }
+
+  .account-list {
+    max-height: none;
+  }
+}
+
+@media (min-width: 840px) {
+  .app-shell {
+    padding: 1.25rem 1.5rem 3rem;
+  }
+
+  .shortcuts {
+    display: block;
+  }
+
+  .plan-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .two-column {
+    grid-template-columns: 1.15fr 0.85fr;
+    align-items: start;
+  }
+
+  .vault-layout {
+    grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.22fr);
+    align-items: start;
+  }
+}

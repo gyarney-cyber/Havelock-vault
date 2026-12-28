@@ -1,0 +1,2695 @@
+"""Desktop GUI entry point for HAVELOCK Vault."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+import webbrowser
+
+
+def _name_macos_menu() -> None:
+    """Show HAVELOCK Vault in the macOS menu bar instead of Python."""
+    try:
+        from Foundation import NSBundle
+    except ImportError:
+        return
+    bundle = NSBundle.mainBundle()
+    info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+    if info is None:
+        return
+    info["CFBundleName"] = "HAVELOCK Vault"
+    info["CFBundleDisplayName"] = "HAVELOCK Vault"
+    info["CFBundleShortVersionString"] = "1.0.0"
+    info["CFBundleVersion"] = "1.0.0"
+    info["NSHumanReadableCopyright"] = "Open-source, zero-knowledge, self-hosted."
+
+
+_name_macos_menu()
+
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+from PIL import Image, ImageTk
+
+import customtkinter as ctk
+from pydantic import ValidationError
+
+from account_links import http_url, open_targets, preferred_target
+from account_logos import account_logo, fetch_favicon, has_logo, host_for
+from identity import APP_VERSION, PRODUCT_SITE_NOTE
+from brand_mark import app_icon, lock_shell, write_icon_files
+
+from crypto_service import VaultCryptoError
+from alias_service import plus_alias
+from entitlements import current_plan, start_checkout, subscription_unlocks_more_apps
+from models import AccountEntry, utc_now
+from password_generator import generate_password
+from password_manager import PasswordManager
+from pricing import PLAN_CATALOG
+from retention import capacity_for, next_plan, password_is_due
+from local_handoff import clear_session
+from vault_sync import (
+    VaultSyncError,
+    fetch_session_command,
+    publish_session_command,
+    sync_desktop_vault,
+)
+from totp_service import current_code, qr_png
+from unlock_sound import play_close, play_key, play_open, play_unlock
+from vault_store import VaultStore, VaultStoreError
+
+BG = "#09090b"
+PANEL = "#111113"
+FIELD = "#18181b"
+TRACK = "#27272a"
+ACCENT = "#7c6cf5"
+ACCENT_DIM = "#221f33"
+TEXT = "#fafafa"
+MUTED = "#a1a1aa"
+DANGER = "#fb7185"
+INK = "#fafafa"
+BROWSER_APPS = {
+    "safari",
+    "google chrome",
+    "firefox",
+    "arc",
+    "microsoft edge",
+    "brave browser",
+    "opera",
+    "chromium",
+    "orion",
+    "vivaldi",
+    "dia",
+}
+
+IGNORED_APPS = {
+    "havelock vault",
+    "python",
+    "finder",
+    "dock",
+    "loginwindow",
+    "system settings",
+    "system preferences",
+    "control center",
+    "notification center",
+    "spotlight",
+    "window server",
+    "universal control",
+}
+
+
+class PasswordManagerApp(ctk.CTk):
+    """CustomTkinter desktop app for the encrypted password vault."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.title("HAVELOCK Vault")
+        try:
+            self.tk.call("tk", "appname", "HAVELOCK Vault")
+        except tk.TclError:
+            pass
+        self._install_mac_about()
+        self.protocol("WM_DELETE_WINDOW", self._close_app)
+        self.geometry("1100x860")
+        self.resizable(False, False)
+        self.minsize(1100, 860)
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("dark-blue")
+        self._shape_as_lock()
+
+        self.store = VaultStore()
+        self._account_email = ""
+        self._session_revision: int | None = None
+        self._session_poll = False
+        self._closing = False
+        self._trust_started = time.time()
+        self._sync_lock = threading.Lock()
+        self._auto_sync = False
+        self.failed_unlocks = 0
+        self.locked_until = 0.0
+        self.policy = PasswordManager()
+        self.selected_account_id: str | None = None
+        self.password_visible = False
+        self.account_list: ctk.CTkScrollableFrame | None = None
+        self.form_frame: ctk.CTkFrame | None = None
+        self.password_entry: ctk.CTkEntry | None = None
+        self.notes_text: ctk.CTkTextbox | None = None
+
+        self.master_password_var = tk.StringVar()
+        self.recovery_key_var = tk.StringVar()
+        self.new_master_password_var = tk.StringVar()
+        self.pending_recovery_key = ""
+        self.service_var = tk.StringVar()
+        self.username_var = tk.StringVar()
+        self.password_var = tk.StringVar()
+        self.url_var = tk.StringVar()
+        self.uris_var = tk.StringVar()
+        self.item_totp_var = tk.StringVar()
+        self.search_var = tk.StringVar()
+        self.status_var = tk.StringVar()
+        self.strength_var = tk.StringVar(value="Weak")
+        self.form_title_var = tk.StringVar(value="Add an account")
+        self.open_choice = tk.StringVar(value="Add a URL first")
+        self._open_targets: dict[str, str] = {}
+        self.open_menu: ctk.CTkOptionMenu | None = None
+        self.recovery_saved_var = tk.BooleanVar(value=False)
+        self.password_var.trace_add("write", self._update_strength_label)
+        self.search_var.trace_add("write", lambda *_args: self._refresh_account_list())
+        for variable in (self.service_var, self.url_var, self.uris_var):
+            variable.trace_add("write", lambda *_args: self._sync_open_menu())
+        self._icons: dict[str, ctk.CTkImage] = {}
+        self._companion_popup: ctk.CTkToplevel | None = None
+        self._prompted_apps: set[str] = set()
+        self._capture_ready = False
+        self._logo_fetches: set[str] = set()
+        self._apply_window_icon()
+
+        self._show_unlock_screen()
+        self.after(1500, self._watch_trust)
+        self.after(2000, self._watch_frontmost)
+
+    def _shape_as_lock(self) -> None:
+        """Float a small translucent lock. Drag the shackle to move it."""
+        self.overrideredirect(True)
+        try:
+            self.attributes("-alpha", 0.94)
+        except tk.TclError:
+            pass
+        try:
+            self.tk.call(
+                "tk::unsupported::MacWindowStyle", "style", self._w, "plain", "none"
+            )
+            tk.Misc.configure(self, bg="systemTransparent")
+            self.attributes("-transparent", True)
+        except tk.TclError:
+            self.configure(fg_color=BG)
+
+        shell = lock_shell(1100, 860)
+        self._lock_photo = ImageTk.PhotoImage(shell)
+        self._lock_backdrop = tk.Label(
+            self,
+            image=self._lock_photo,
+            bd=0,
+            highlightthickness=0,
+            bg="systemTransparent",
+        )
+        self._lock_backdrop.place(x=0, y=0, relwidth=1, relheight=1)
+        self._lock_backdrop.bind("<ButtonPress-1>", self._begin_drag)
+        self._lock_backdrop.bind("<B1-Motion>", self._drag_window)
+
+        self._host = ctk.CTkFrame(
+            self,
+            fg_color=PANEL,
+            corner_radius=46,
+            border_width=0,
+            width=940,
+            height=620,
+        )
+        self._host.place(x=80, y=168)
+        self._host.pack_propagate(False)
+        self._page = ctk.CTkFrame(
+            self._host, fg_color="transparent", corner_radius=0, border_width=0
+        )
+        self._install_chrome(self._host, "HAVELOCK", self.destroy)
+        self._page.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+        self._bind_drag(self._lock_backdrop)
+        self._host.lift()
+
+    def _bind_drag(self, widget: tk.Misc) -> None:
+        widget.bind("<ButtonPress-1>", self._begin_drag)
+        widget.bind("<B1-Motion>", self._drag_window)
+        widget.bind(
+            "<ButtonRelease-1>", lambda _event: setattr(self, "_drag_armed", False)
+        )
+
+    def _begin_drag(self, event: tk.Event) -> None:
+        self._drag_armed = True
+        self._drag_x = event.x_root - self.winfo_x()
+        self._drag_y = event.y_root - self.winfo_y()
+
+    def _drag_window(self, event: tk.Event) -> None:
+        if not getattr(self, "_drag_armed", False):
+            return
+        self.geometry(f"+{event.x_root - self._drag_x}+{event.y_root - self._drag_y}")
+
+    def _frontmost_app(self) -> str:
+        """Return the front application name. Does not read its windows or keystrokes."""
+        try:
+            output = subprocess.check_output(
+                ["lsappinfo", "front"], text=True, timeout=1
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        quoted = re.findall(r'"([^"]+)"', output)
+        return quoted[-1].strip() if quoted else ""
+
+    def _front_browser_url(self, app_name: str) -> str:
+        """Read only the front tab URL. Page contents and passwords stay unread."""
+        scripts = {
+            "safari": 'tell application "Safari" to get URL of front document',
+            "google chrome": 'tell application "Google Chrome" to get URL of active tab of front window',
+            "chrome": 'tell application "Google Chrome" to get URL of active tab of front window',
+            "microsoft edge": 'tell application "Microsoft Edge" to get URL of active tab of front window',
+            "brave browser": 'tell application "Brave Browser" to get URL of active tab of front window',
+            "arc": 'tell application "Arc" to get URL of active tab of front window',
+            "orion": 'tell application "Orion" to get URL of front document',
+        }
+        script = scripts.get(app_name.casefold())
+        if script is None:
+            return ""
+        try:
+            output = subprocess.check_output(
+                ["osascript", "-e", script],
+                text=True,
+                timeout=1,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return output.strip()
+
+    def _watch_frontmost(self) -> None:
+        """Offer to save a login when a new app or website comes forward."""
+        try:
+            if (
+                self._capture_ready
+                and self.store._master_password
+                and self._companion_popup is None
+            ):
+                name = self._frontmost_app()
+                site_url = self._front_browser_url(name)
+                host = host_for(site_url) if site_url else ""
+                label = host or name
+                key = label.casefold()
+                if key and key not in IGNORED_APPS and key not in self._prompted_apps:
+                    self._prompted_apps.add(key)
+                    match = next(
+                        (
+                            account
+                            for account in self.store.data.accounts
+                            if account.service.casefold() == key
+                            or host_for(account.url).casefold() == key
+                            or any(
+                                host_for(uri).casefold() == key for uri in account.uris
+                            )
+                        ),
+                        None,
+                    )
+                    self._open_signup_popup(
+                        application=label,
+                        existing=match,
+                        site_url=site_url,
+                    )
+        finally:
+            self.after(2500, self._watch_frontmost)
+
+    def _install_chrome(self, parent, title: str, close) -> ctk.CTkFrame:
+        """A translucent bar you can drag, with a close control on the right."""
+        bar = ctk.CTkFrame(parent, fg_color="transparent", height=34)
+        bar.pack(fill="x", padx=14, pady=(6, 0))
+        bar.pack_propagate(False)
+        heading = ctk.CTkLabel(
+            bar,
+            text=title,
+            text_color=TEXT,
+            fg_color="transparent",
+            font=ctk.CTkFont(size=14, weight="bold"),
+        )
+        heading.pack(side="left", padx=(8, 0))
+        button = ctk.CTkButton(
+            bar,
+            text="Close",
+            width=72,
+            height=28,
+            corner_radius=16,
+            fg_color=FIELD,
+            hover_color=DANGER,
+            text_color=TEXT,
+            command=close,
+        )
+        button.pack(side="right")
+        self._bind_drag(bar)
+        self._bind_drag(heading)
+        return bar
+
+    def _style_popup(self, popup: ctk.CTkToplevel, title: str = "HAVELOCK") -> None:
+        popup.overrideredirect(True)
+        popup.configure(fg_color=PANEL)
+        try:
+            popup.attributes("-alpha", 0.94)
+            self.tk.call(
+                "tk::unsupported::MacWindowStyle", "style", popup._w, "plain", "none"
+            )
+        except tk.TclError:
+            pass
+        self._install_chrome(popup, title, popup.destroy)
+        self.update_idletasks()
+        popup.geometry(f"+{self.winfo_x() + 80}+{self.winfo_y() + 120}")
+
+    def _btn(self, parent, text: str, command, role: str = "secondary", **extra):
+        styles = {
+            "primary": {
+                "fg_color": ACCENT,
+                "hover_color": "#9b8cff",
+                "text_color": INK,
+                "corner_radius": 12,
+            },
+            "secondary": {
+                "fg_color": FIELD,
+                "hover_color": ACCENT_DIM,
+                "text_color": TEXT,
+                "border_width": 1,
+                "border_color": "#3f3f46",
+                "corner_radius": 12,
+            },
+            "danger": {
+                "fg_color": "transparent",
+                "hover_color": "#3a1020",
+                "text_color": DANGER,
+                "border_width": 1,
+                "border_color": "#5a2430",
+            },
+        }
+        return ctk.CTkButton(
+            parent, text=text, command=command, **{**styles[role], **extra}
+        )
+
+    def _field(self, parent, **extra) -> ctk.CTkEntry:
+        options = {
+            "fg_color": FIELD,
+            "border_color": "#3f3f46",
+            "corner_radius": 12,
+            "text_color": TEXT,
+            "placeholder_text_color": MUTED,
+        }
+        options.update(extra)
+        return ctk.CTkEntry(parent, **options)
+
+    def _labeled_field(
+        self, parent, title: str, variable: tk.StringVar, secret: bool = False
+    ) -> None:
+        ctk.CTkLabel(
+            parent,
+            text=title,
+            text_color=ACCENT,
+            font=ctk.CTkFont(size=13, weight="bold"),
+        ).pack(anchor="w", padx=28, pady=(8, 2))
+        self._field(
+            parent,
+            textvariable=variable,
+            width=380,
+            show="*" if secret else "",
+        ).pack(padx=28)
+
+    def _apply_window_icon(self) -> None:
+        icon = app_icon(128)
+        self._window_icon = ImageTk.PhotoImage(icon)
+        self.iconphoto(True, self._window_icon)
+        write_icon_files()
+
+    def _mark(self, key: str, image, size: tuple[int, int]) -> ctk.CTkImage:
+        cached = self._icons.get(key)
+        if cached is None:
+            cached = ctk.CTkImage(light_image=image, dark_image=image, size=size)
+            self._icons[key] = cached
+        return cached
+
+    def _clear_root(self) -> None:
+        self._capture_ready = False
+        inner = getattr(self._page, "_scrollable_frame", self._page)
+        for child in inner.winfo_children():
+            child.destroy()
+
+    def _show_unlock_screen(self) -> None:
+        self._clear_root()
+
+        frame = ctk.CTkFrame(self._page, fg_color=PANEL, border_width=0)
+        frame.pack(expand=True, fill="both", padx=8, pady=8)
+
+        title = "Unlock Vault" if self.store.exists else "Create Vault"
+        action = "Unlock" if self.store.exists else "Create"
+
+        ctk.CTkLabel(
+            frame,
+            image=self._mark("app", app_icon(128), (72, 72)),
+            text="",
+        ).pack(padx=48, pady=(28, 0))
+        ctk.CTkLabel(
+            frame,
+            text="HAVELOCK",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=ACCENT,
+        ).pack(padx=48, pady=(36, 0))
+        ctk.CTkLabel(
+            frame,
+            text=title,
+            font=ctk.CTkFont(size=28, weight="bold"),
+            text_color=TEXT,
+        ).pack(padx=48, pady=(8, 8))
+        ctk.CTkLabel(
+            frame,
+            text="Master password stays on this device. Recovery codes reset it. Phone approval protects server access.",
+            text_color=MUTED,
+            wraplength=480,
+        ).pack(padx=8, pady=(0, 12))
+
+        password_entry = self._field(
+            frame,
+            textvariable=self.master_password_var,
+            show="*",
+            width=340,
+            placeholder_text="Master password",
+        )
+        password_entry.pack(padx=48, pady=(0, 16))
+        password_entry.focus()
+        password_entry.bind("<Return>", lambda _event: self._handle_unlock())
+        password_entry.bind("<KeyRelease>", self._password_key)
+
+        ctk.CTkButton(
+            frame,
+            text=f"{action} Vault",
+            command=self._handle_unlock,
+            width=180,
+            fg_color=ACCENT,
+            hover_color="#9b8cff",
+            text_color=INK,
+        ).pack(pady=(0, 16))
+
+        if self.store.exists and self.store.supports_recovery:
+            ctk.CTkButton(
+                frame,
+                text="Reset with a recovery code",
+                command=self._show_recovery_screen,
+                width=220,
+                fg_color=FIELD,
+                text_color=ACCENT,
+            ).pack(pady=(0, 16))
+        elif self.store.exists:
+            ctk.CTkLabel(
+                frame,
+                text="This vault has no recovery key. Create a new vault to enable reset.",
+                text_color=MUTED,
+                wraplength=360,
+            ).pack(padx=48, pady=(0, 16))
+
+        ctk.CTkLabel(
+            frame,
+            textvariable=self.status_var,
+            text_color=DANGER,
+        ).pack(padx=48, pady=(0, 32))
+
+    def _password_key(self, event: tk.Event) -> None:
+        if event.char and event.char.isprintable():
+            play_key()
+
+    def _handle_unlock(self) -> None:
+        if time.time() < self.locked_until:
+            wait = int(self.locked_until - time.time()) + 1
+            self.status_var.set(f"Too many attempts. Wait {wait} seconds.")
+            return
+
+        master_password = self.master_password_var.get()
+
+        try:
+            if self.store.exists:
+                self.store.unlock(master_password)
+                self.failed_unlocks = 0
+                self.master_password_var.set("")
+                self.status_var.set("")
+                play_unlock()
+                if self.store.migrated_recovery_codes:
+                    self.pending_recovery_key = "\n".join(
+                        self.store.migrated_recovery_codes
+                    )
+                    self._show_recovery_onboarding()
+                    return
+                self._open_unlocked_vault()
+            else:
+                _, recovery_key = self.store.create(master_password)
+                self.pending_recovery_key = recovery_key
+                self.master_password_var.set("")
+                self.status_var.set("")
+                play_unlock()
+                self._show_recovery_onboarding()
+        except (VaultStoreError, VaultCryptoError) as exc:
+            self.failed_unlocks += 1
+            if self.failed_unlocks >= 5:
+                self.locked_until = time.time() + 30
+                self.failed_unlocks = 0
+                self.status_var.set("Too many attempts. Wait 30 seconds.")
+                return
+            self.status_var.set(str(exc))
+            return
+
+    def _show_recovery_onboarding(self) -> None:
+        self._clear_root()
+
+        frame = ctk.CTkFrame(self._page, fg_color="transparent")
+        frame.pack(expand=True, fill="both", padx=12, pady=8)
+
+        ctk.CTkLabel(
+            frame,
+            text="Save your recovery codes",
+            font=ctk.CTkFont(size=22, weight="bold"),
+            text_color=TEXT,
+        ).pack(anchor="w", pady=(4, 4))
+        ctk.CTkLabel(
+            frame,
+            text=(
+                "Write these recovery codes down. Each code can reset the master password once. "
+                "HAVELOCK Vault and a self-hosted server cannot recover the vault without them. "
+                "After the vault opens, pair a phone for server approval."
+            ),
+            wraplength=500,
+            justify="left",
+            text_color=MUTED,
+        ).pack(anchor="w", pady=(0, 8))
+
+        ctk.CTkLabel(
+            frame,
+            text=self.pending_recovery_key,
+            font=ctk.CTkFont(size=16, weight="bold"),
+            text_color=ACCENT,
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+
+        ctk.CTkButton(
+            frame,
+            text="Copy recovery codes",
+            command=self._copy_recovery_key,
+            fg_color=FIELD,
+            hover_color=ACCENT_DIM,
+            text_color=TEXT,
+        ).pack(anchor="w", pady=(0, 8))
+        self.recovery_saved_var.set(False)
+        ctk.CTkCheckBox(
+            frame,
+            text="I saved these recovery codes outside this computer",
+            variable=self.recovery_saved_var,
+            text_color=TEXT,
+            fg_color=ACCENT,
+            hover_color="#9b8cff",
+            border_color=ACCENT,
+            command=self._toggle_recovery_continue,
+        ).pack(anchor="w", pady=(0, 12))
+        self._recovery_continue = ctk.CTkButton(
+            frame,
+            text="Open vault",
+            command=self._continue_after_recovery,
+            fg_color=ACCENT,
+            hover_color="#9b8cff",
+            text_color=INK,
+            state="disabled",
+        )
+        self._recovery_continue.pack(anchor="w")
+
+    def _toggle_recovery_continue(self) -> None:
+        button = getattr(self, "_recovery_continue", None)
+        if button is None:
+            return
+        button.configure(
+            state="normal" if self.recovery_saved_var.get() else "disabled"
+        )
+
+    def _continue_after_recovery(self) -> None:
+        if not self.recovery_saved_var.get():
+            self.status_var.set("Save the recovery key before opening the vault.")
+            return
+        self._show_main_screen()
+
+    def _copy_recovery_key(self) -> None:
+        if not self.pending_recovery_key:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(self.pending_recovery_key)
+        self.status_var.set("Recovery codes copied to clipboard.")
+
+    def _show_recovery_screen(self) -> None:
+        self._clear_root()
+
+        frame = ctk.CTkFrame(self._page, fg_color="transparent")
+        frame.pack(expand=True, fill="both", padx=12, pady=8)
+
+        ctk.CTkLabel(
+            frame,
+            text="Recovery codes",
+            font=ctk.CTkFont(size=20, weight="bold"),
+            text_color=ACCENT,
+        ).pack(anchor="w", pady=(4, 4))
+        ctk.CTkLabel(
+            frame,
+            text="Enter one unused recovery code from vault setup, then choose a new master password.",
+            wraplength=500,
+            justify="left",
+            text_color=MUTED,
+        ).pack(anchor="w", pady=(0, 8))
+        ctk.CTkLabel(frame, text="Recovery code", text_color=ACCENT).pack(
+            anchor="w", pady=(4, 2)
+        )
+        self._field(
+            frame,
+            textvariable=self.recovery_key_var,
+            placeholder_text="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX",
+        ).pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(frame, text="New master password", text_color=MUTED).pack(
+            anchor="w", pady=(4, 2)
+        )
+        self._field(
+            frame,
+            textvariable=self.new_master_password_var,
+            show="*",
+        ).pack(fill="x", pady=(0, 12))
+
+        self._btn(
+            frame, "Reset master password", self._handle_recovery_reset, "primary"
+        ).pack(anchor="w", pady=(0, 8))
+        ctk.CTkButton(
+            frame,
+            text="Back to unlock",
+            command=self._show_unlock_screen,
+            fg_color=FIELD,
+            text_color=ACCENT,
+        ).pack(anchor="w", pady=(0, 8))
+
+        ctk.CTkLabel(
+            frame,
+            textvariable=self.status_var,
+            text_color=DANGER,
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+
+    def _handle_recovery_reset(self) -> None:
+        recovery_key = self.recovery_key_var.get().strip()
+        new_master_password = self.new_master_password_var.get()
+
+        if not recovery_key:
+            self.status_var.set("Recovery key is required.")
+            return
+        if len(new_master_password) < 8:
+            self.status_var.set("New master password must be at least 8 characters.")
+            return
+
+        try:
+            self.store.reset_master_password(recovery_key, new_master_password)
+        except (VaultStoreError, VaultCryptoError) as exc:
+            self.status_var.set(str(exc))
+            return
+
+        self.recovery_key_var.set("")
+        self.new_master_password_var.set("")
+        self.status_var.set("Master password reset successfully.")
+        play_unlock()
+        self._open_unlocked_vault()
+
+    def _open_unlocked_vault(self) -> None:
+        """Open the vault on this Mac. Unlock 2FA is phone approval, not a vault TOTP."""
+        self.store.data.totp_secret = ""
+        self._show_main_screen()
+
+    def _share_with_web(self) -> None:
+        """Keep the unlocked vault inside this process. The browser must unlock itself."""
+        return
+
+    def _show_main_screen(self) -> None:
+        play_open()
+        self._share_with_web()
+        if not self._auto_sync:
+            self._auto_sync = True
+            self.after(400, self._sync_after_change)
+        self._clear_root()
+
+        self._page.grid_columnconfigure(0, weight=1)
+        self._page.grid_columnconfigure(1, weight=1)
+        self._page.grid_rowconfigure(1, weight=1)
+
+        header = ctk.CTkFrame(self._page, fg_color="transparent")
+        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(4, 4))
+        header.grid_columnconfigure(0, weight=1)
+        title = ctk.CTkLabel(
+            header,
+            text="HAVELOCK VAULT",
+            font=ctk.CTkFont(size=16, weight="bold"),
+            text_color=ACCENT,
+        )
+        title.grid(row=0, column=0, sticky="w", padx=8)
+        self._bind_drag(header)
+        self._bind_drag(title)
+        actions = ctk.CTkFrame(header, fg_color="transparent")
+        actions.grid(row=1, column=0, columnspan=2, sticky="w", padx=4, pady=(6, 0))
+        for label, command, width in (
+            ("About HAVELOCK Vault", self._show_about, 168),
+            ("Sync", self._sync_shared_vault, 70),
+            ("Pricing", self._show_upgrade_popup, 78),
+            ("New", self._open_signup_popup, 78),
+            ("Recovery", self._show_recovery_screen, 78),
+            ("Export", self._export_vault, 70),
+            ("Import", self._import_vault, 70),
+            ("Restore", self._restore_vault_export, 74),
+            ("Share", self._share_selected, 70),
+            ("Shares", self._show_shares, 74),
+            ("Passkey", self._create_passkey, 74),
+            ("Devices", self._show_devices, 78),
+            ("Pair phone", self._start_phone_pair, 88),
+            ("Lock", self._lock_vault, 78),
+        ):
+            self._btn(actions, label, command, width=width, height=26).pack(
+                side="left", padx=2
+            )
+        summary = ctk.CTkLabel(
+            header,
+            text=self._security_summary(),
+            text_color=MUTED,
+            wraplength=860,
+            justify="left",
+        )
+        summary.grid(row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 0))
+        self._bind_drag(summary)
+
+        self.account_list = ctk.CTkScrollableFrame(
+            self._page,
+            label_text="Saved passwords",
+            fg_color=PANEL,
+        )
+        self.account_list.grid(row=1, column=0, sticky="nsew", padx=(8, 4), pady=(0, 8))
+
+        right = ctk.CTkFrame(self._page, fg_color="transparent")
+        right.grid(row=1, column=1, sticky="nsew", padx=(4, 8), pady=(0, 8))
+        right.grid_columnconfigure(0, weight=1)
+        right.grid_rowconfigure(1, weight=1)
+        self.search_entry = self._field(
+            right,
+            textvariable=self.search_var,
+            height=32,
+            placeholder_text="Search  ·  ⌘F",
+        )
+        self.search_entry.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        self.bind("<Command-f>", self._focus_search)
+        self.bind("<Command-n>", self._shortcut_new)
+        self.bind("<Command-l>", self._shortcut_lock)
+        self.bind("<Command-s>", self._shortcut_save)
+        self.form_frame = ctk.CTkFrame(right, fg_color="transparent")
+        self.form_frame.grid(row=1, column=0, sticky="nsew")
+        self.form_frame.grid_columnconfigure(1, weight=1)
+
+        self._build_account_form()
+        self._refresh_account_list()
+        self._capture_ready = True
+
+    def _build_account_form(self) -> None:
+        if self.form_frame is None:
+            return
+
+        ctk.CTkLabel(
+            self.form_frame,
+            textvariable=self.form_title_var,
+            font=ctk.CTkFont(size=22, weight="bold"),
+            text_color=TEXT,
+        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=8, pady=(4, 4))
+
+        self._add_labeled_entry("Application", self.service_var, row=1)
+        self._add_labeled_entry("Username", self.username_var, row=2)
+        self._add_labeled_entry("URL", self.url_var, row=3)
+        self._add_labeled_entry("More URIs", self.uris_var, row=5)
+        ctk.CTkLabel(self.form_frame, text="My account", text_color=MUTED).grid(
+            row=6,
+            column=0,
+            sticky="w",
+            padx=20,
+            pady=8,
+        )
+        open_row = ctk.CTkFrame(self.form_frame, fg_color="transparent")
+        open_row.grid(row=6, column=1, columnspan=2, sticky="ew", padx=(8, 20), pady=8)
+        open_row.grid_columnconfigure(0, weight=1)
+        self.open_menu = ctk.CTkOptionMenu(
+            open_row,
+            variable=self.open_choice,
+            values=["Add a URL first"],
+            fg_color=FIELD,
+            button_color=ACCENT_DIM,
+            button_hover_color=ACCENT,
+            dropdown_fg_color=PANEL,
+            dropdown_hover_color=ACCENT_DIM,
+            text_color=TEXT,
+            dropdown_text_color=TEXT,
+        )
+        self.open_menu.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self._btn(open_row, "Open", self._open_chosen, role="primary", width=72).grid(
+            row=0, column=1
+        )
+
+        ctk.CTkLabel(self.form_frame, text="Password", text_color=MUTED).grid(
+            row=4,
+            column=0,
+            sticky="w",
+            padx=20,
+            pady=8,
+        )
+        self.password_entry = self._field(
+            self.form_frame,
+            textvariable=self.password_var,
+            show="*",
+        )
+        self.password_entry.grid(row=4, column=1, sticky="ew", padx=8, pady=8)
+        self._show_button = self._btn(
+            self.form_frame,
+            "Show",
+            self._toggle_password_visibility,
+            width=72,
+        )
+        self._show_button.grid(row=4, column=2, padx=(0, 20), pady=8)
+
+        meter = ctk.CTkFrame(self.form_frame, fg_color="transparent")
+        meter.grid(row=7, column=1, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
+        meter.grid_columnconfigure((0, 1, 2), weight=1)
+        self._strength_bars = []
+        for column in range(3):
+            bar = ctk.CTkFrame(meter, height=4, fg_color=TRACK, corner_radius=99)
+            bar.grid(row=0, column=column, sticky="ew", padx=2)
+            self._strength_bars.append(bar)
+        ctk.CTkLabel(
+            meter,
+            textvariable=self.strength_var,
+            text_color=MUTED,
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        factor_label = ctk.CTkFrame(self.form_frame, fg_color="transparent")
+        factor_label.grid(row=8, column=0, sticky="w", padx=20, pady=8)
+        self._totp_mark = ctk.CTkLabel(
+            factor_label,
+            text="",
+            image=self._account_mark("", "HAVELOCK", 28),
+        )
+        self._totp_mark.pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(factor_label, text="Item 2FA", text_color=MUTED).pack(side="left")
+        self._field(self.form_frame, textvariable=self.item_totp_var, show="*").grid(
+            row=8,
+            column=1,
+            sticky="ew",
+            padx=8,
+            pady=8,
+        )
+        self._btn(self.form_frame, "Code", self._copy_item_code, width=72).grid(
+            row=8, column=2, padx=(0, 20), pady=8
+        )
+
+        ctk.CTkLabel(self.form_frame, text="Notes", text_color=MUTED).grid(
+            row=9,
+            column=0,
+            sticky="nw",
+            padx=20,
+            pady=8,
+        )
+        self.notes_text = ctk.CTkTextbox(
+            self.form_frame,
+            height=48,
+            fg_color=FIELD,
+            border_color="#2a3328",
+            text_color=TEXT,
+        )
+        self.notes_text.grid(
+            row=9,
+            column=1,
+            columnspan=2,
+            sticky="nsew",
+            padx=(8, 20),
+            pady=8,
+        )
+
+        button_frame = ctk.CTkFrame(self.form_frame, fg_color="transparent")
+        button_frame.grid(
+            row=10, column=1, columnspan=2, sticky="ew", padx=(8, 12), pady=(4, 4)
+        )
+        button_frame.grid_columnconfigure((0, 1, 2), weight=1)
+
+        ctk.CTkButton(
+            button_frame,
+            text="Generate",
+            command=self._generate_password,
+            fg_color=FIELD,
+            hover_color=ACCENT_DIM,
+            text_color=TEXT,
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkButton(
+            button_frame,
+            text="Copy",
+            command=self._copy_password,
+            fg_color=FIELD,
+            hover_color=ACCENT_DIM,
+            text_color=TEXT,
+        ).grid(row=0, column=1, sticky="ew", padx=8)
+        ctk.CTkButton(
+            button_frame,
+            text="Save",
+            command=self._save_account,
+            fg_color=ACCENT,
+            hover_color="#9b8cff",
+            text_color=INK,
+        ).grid(row=0, column=2, sticky="ew", padx=(8, 0))
+
+        secondary_frame = ctk.CTkFrame(self.form_frame, fg_color="transparent")
+        secondary_frame.grid(
+            row=11,
+            column=1,
+            columnspan=2,
+            sticky="ew",
+            padx=(8, 20),
+            pady=(0, 8),
+        )
+        secondary_frame.grid_columnconfigure((0, 1), weight=1)
+
+        ctk.CTkButton(
+            secondary_frame,
+            text="New",
+            command=self._clear_form,
+            fg_color=FIELD,
+            text_color=ACCENT,
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkButton(
+            secondary_frame,
+            text="Delete",
+            command=self._delete_selected_account,
+            fg_color="#3a1020",
+            hover_color=DANGER,
+            text_color=DANGER,
+        ).grid(row=0, column=1, sticky="ew", padx=(8, 0))
+
+        ctk.CTkLabel(
+            self.form_frame,
+            textvariable=self.status_var,
+            wraplength=360,
+            justify="left",
+        ).grid(row=12, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 8))
+
+    def _add_labeled_entry(self, label: str, variable: tk.StringVar, row: int) -> None:
+        ctk.CTkLabel(self.form_frame, text=label, text_color=MUTED).grid(
+            row=row,
+            column=0,
+            sticky="w",
+            padx=20,
+            pady=8,
+        )
+        self._field(self.form_frame, textvariable=variable).grid(
+            row=row,
+            column=1,
+            columnspan=2,
+            sticky="ew",
+            padx=(8, 20),
+            pady=8,
+        )
+
+    def _focus_search(self, _event: object = None) -> str:
+        entry = getattr(self, "search_entry", None)
+        if entry is not None and entry.winfo_exists():
+            entry.focus()
+        return "break"
+
+    def _shortcut_new(self, _event: object = None) -> str:
+        if self.form_frame is not None and self.form_frame.winfo_exists():
+            self._clear_form()
+        return "break"
+
+    def _shortcut_lock(self, _event: object = None) -> str:
+        if self.store._master_password:
+            self._lock_vault()
+        return "break"
+
+    def _shortcut_save(self, _event: object = None) -> str:
+        if self.form_frame is not None and self.form_frame.winfo_exists():
+            self._save_account()
+        return "break"
+
+    def _active_plan(self) -> str:
+        return current_plan(self.store.data.billing_email)
+
+    def _security_summary(self) -> str:
+        count = len(self.store.data.accounts)
+        plan = self._active_plan()
+        limit = capacity_for(plan)
+        if limit is None:
+            room = "unlimited logins"
+        else:
+            room = f"{max(limit - count, 0)} of {limit} logins left"
+        factor = "phone approval"
+        due = len(self._due_accounts())
+        interval = self.store.data.rotation_days
+        reset = (
+            "reset off"
+            if interval <= 0
+            else f"{due} due for reset · every {interval} days"
+        )
+        return f"Encrypted on this computer  ·  {factor}  ·  {room}  ·  {reset}"
+
+    def _refresh_account_list(self) -> None:
+        if self.account_list is None:
+            return
+
+        for child in self.account_list.winfo_children():
+            child.destroy()
+
+        query = self.search_var.get().strip().lower()
+        accounts = [
+            account
+            for account in self.store.data.sorted_accounts()
+            if not query
+            or query in account.service.lower()
+            or query in account.username.lower()
+            or any(query in uri.lower() for uri in account.uris)
+        ]
+        if not accounts:
+            empty = (
+                "No matches. Try another service or username."
+                if query
+                else "Nothing saved yet. Add the first login on the right."
+            )
+            ctk.CTkLabel(
+                self.account_list,
+                text=empty,
+                text_color=MUTED,
+                wraplength=240,
+                justify="left",
+            ).pack(fill="x", padx=12, pady=12)
+            return
+
+        for account in accounts:
+            selected = account.id == self.selected_account_id
+            row = ctk.CTkFrame(
+                self.account_list,
+                fg_color="#221f33" if selected else FIELD,
+                border_width=1 if selected else 0,
+                border_color=ACCENT,
+            )
+            row.pack(fill="x", padx=8, pady=6)
+            marks = ctk.CTkFrame(row, fg_color="transparent")
+            marks.pack(side="left", padx=(8, 4), pady=8)
+            ctk.CTkLabel(
+                marks,
+                image=self._account_mark(account.url, account.service, 36),
+                text="",
+            ).pack(side="left")
+            seen_hosts = {host_for(account.url)}
+            for uri in account.uris:
+                host = host_for(uri)
+                if not host or host in seen_hosts:
+                    continue
+                seen_hosts.add(host)
+                if len(seen_hosts) > 4:
+                    break
+                ctk.CTkLabel(
+                    marks,
+                    image=self._account_mark(uri, account.service, 18),
+                    text="",
+                ).pack(side="left", padx=(3, 0))
+            name = ctk.CTkLabel(
+                row,
+                text=f"{account.service}\n{account.username}"
+                + ("\nReset due" if self._account_due(account) else ""),
+                anchor="w",
+                justify="left",
+                text_color=TEXT,
+                wraplength=220,
+            )
+            name.pack(side="left", fill="x", expand=True, padx=4, pady=6)
+            name.bind(
+                "<Button-1>",
+                lambda _event, account_id=account.id: self._select_account(account_id),
+            )
+            row.bind(
+                "<Button-1>",
+                lambda _event, account_id=account.id: self._select_account(account_id),
+            )
+            open_button = ctk.CTkButton(
+                row,
+                text="Open",
+                width=56,
+                fg_color=FIELD,
+                text_color=ACCENT,
+            )
+            open_button.configure(
+                command=lambda account_id=account.id, widget=open_button: (
+                    self._open_from_list(account_id, widget)
+                )
+            )
+            open_button.pack(side="right", padx=(0, 4), pady=8)
+            ctk.CTkButton(
+                row,
+                text="Copy",
+                width=64,
+                fg_color=ACCENT_DIM,
+                hover_color="#9b8cff",
+                text_color=ACCENT,
+                command=lambda account_id=account.id: self._copy_saved_password(
+                    account_id
+                ),
+            ).pack(side="right", padx=8, pady=8)
+
+    def _account_mark(self, url: str, service: str, size: int) -> ctk.CTkImage:
+        host = host_for(url)
+        image = account_logo(url, service, size)
+        if host and host not in self._logo_fetches and not has_logo(host):
+            self._logo_fetches.add(host)
+            threading.Thread(
+                target=self._load_logo,
+                args=(url, host),
+                daemon=True,
+            ).start()
+        key = f"logo-{host or service[:1].lower()}-{size}"
+        self._icons.pop(key, None)
+        return self._mark(key, image, (size, size))
+
+    def _load_logo(self, url: str, host: str) -> None:
+        fetched = fetch_favicon(url)
+        if fetched is None:
+            return
+        self.after(0, self._refresh_account_list)
+
+    def _show_policy(self, title: str, filename: str) -> None:
+        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        path = root / "docs" / filename
+        body = (
+            path.read_text(encoding="utf-8")
+            if path.exists()
+            else "This document is missing."
+        )
+        self._clear_root()
+        frame = ctk.CTkFrame(self._page, fg_color="transparent")
+        frame.pack(expand=True, fill="both", padx=16, pady=8)
+        ctk.CTkLabel(
+            frame,
+            text=title,
+            font=ctk.CTkFont(size=22, weight="bold"),
+            text_color=ACCENT,
+        ).pack(anchor="w", pady=(4, 8))
+        text = ctk.CTkTextbox(frame, fg_color=FIELD, text_color=TEXT, wrap="word")
+        text.pack(fill="both", expand=True, pady=8)
+        text.insert("1.0", body)
+        text.configure(state="disabled")
+        ctk.CTkButton(
+            frame,
+            text="Back to About",
+            command=self._show_about,
+            fg_color=ACCENT_DIM,
+            text_color=ACCENT,
+        ).pack(anchor="w", pady=8)
+
+    def _select_account(self, account_id: str) -> None:
+        account = self.store.get(account_id)
+        if account is None:
+            self.status_var.set("Selected account no longer exists.")
+            self._refresh_account_list()
+            return
+
+        self.selected_account_id = account.id
+        self.form_title_var.set(account.service or "Saved login")
+        self.service_var.set(account.service)
+        self.username_var.set(account.username)
+        self.password_var.set(account.password)
+        self.url_var.set(account.url)
+        self.uris_var.set(", ".join(account.uris))
+        self.item_totp_var.set(account.totp_secret)
+        if getattr(self, "_totp_mark", None) is not None:
+            self._totp_mark.configure(
+                image=self._account_mark(account.url, account.service, 28)
+            )
+        self.notes_text.delete("1.0", "end")
+        self.notes_text.insert("1.0", account.notes)
+        self.status_var.set(f"Editing {account.service}.")
+
+    def _save_account(self) -> None:
+        if self.notes_text is None:
+            return
+
+        notes = self.notes_text.get("1.0", "end").strip()
+        alias = ""
+        if self.store.data.billing_email:
+            try:
+                alias = plus_alias(
+                    self.store.data.billing_email, self.service_var.get()
+                )
+            except ValueError:
+                alias = ""
+        try:
+            if self.selected_account_id:
+                existing = self.store.get(self.selected_account_id)
+                if existing is None:
+                    raise ValueError("Selected account no longer exists.")
+                account = self._with_password_stamp(
+                    existing,
+                    service=self.service_var.get(),
+                    username=self.username_var.get(),
+                    password=self.password_var.get(),
+                    url=self._normalize_url(self.url_var.get()),
+                    uris=self._parse_uris(self.uris_var.get()),
+                    totp_secret=self.item_totp_var.get().strip(),
+                    email_alias=alias,
+                    notes=notes,
+                )
+            else:
+                if not self._can_add_application():
+                    return
+                account = AccountEntry(
+                    service=self.service_var.get(),
+                    username=self.username_var.get(),
+                    password=self.password_var.get(),
+                    url=self._normalize_url(self.url_var.get()),
+                    uris=self._parse_uris(self.uris_var.get()),
+                    totp_secret=self.item_totp_var.get().strip(),
+                    email_alias=alias,
+                    notes=notes,
+                    password_set_at=utc_now(),
+                )
+            self.store.add_or_update(account)
+        except (ValidationError, ValueError, VaultStoreError) as exc:
+            self.status_var.set(f"Could not save account: {exc}")
+            return
+
+        self.selected_account_id = account.id
+        self.form_title_var.set(account.service or "Saved login")
+        self.status_var.set("Saved and encrypted on this computer.")
+        self._refresh_account_list()
+        self._sync_after_change()
+
+    def _delete_selected_account(self) -> None:
+        if not self.selected_account_id:
+            self.status_var.set("Select an account before deleting.")
+            return
+
+        should_delete = messagebox.askyesno(
+            "Delete Account",
+            "Delete this saved account?",
+        )
+        if not should_delete:
+            return
+
+        try:
+            self.store.delete(self.selected_account_id)
+        except VaultStoreError as exc:
+            self.status_var.set(f"Could not delete account: {exc}")
+            return
+
+        self._clear_form()
+        self._refresh_account_list()
+        self.status_var.set("Account deleted.")
+        self._sync_after_change()
+
+    def _clear_form(self) -> None:
+        if self.notes_text is None:
+            return
+
+        self.selected_account_id = None
+        self.form_title_var.set("Add an account")
+        self.service_var.set("")
+        self.username_var.set("")
+        self.password_var.set("")
+        self.url_var.set("")
+        self.uris_var.set("")
+        self.item_totp_var.set("")
+        if getattr(self, "_totp_mark", None) is not None:
+            self._totp_mark.configure(image=self._account_mark("", "HAVELOCK", 28))
+        self.notes_text.delete("1.0", "end")
+        self.status_var.set("Ready for a new account.")
+
+    def _generate_password(self) -> None:
+        self.password_var.set(generate_password())
+        self.status_var.set("Generated a level 2 password.")
+
+    def _copy_password(self) -> None:
+        password = self.password_var.get()
+        if not password:
+            self.status_var.set("No password to copy.")
+            return
+
+        self.clipboard_clear()
+        self.clipboard_append(password)
+        self.status_var.set(
+            "Password copied. Paste it, then lock HAVELOCK when you step away."
+        )
+
+    def _copy_saved_password(self, account_id: str) -> None:
+        account = self.store.get(account_id)
+        if account is None:
+            self.status_var.set("That login is no longer in the vault.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(account.password)
+        self.status_var.set(f"Copied the password for {account.service}.")
+
+    def _toggle_password_visibility(self) -> None:
+        if self.password_entry is None:
+            return
+
+        self.password_visible = not self.password_visible
+        self.password_entry.configure(show="" if self.password_visible else "*")
+        if getattr(self, "_show_button", None) is not None:
+            self._show_button.configure(
+                text="Hide" if self.password_visible else "Show"
+            )
+
+    def _update_strength_label(self, *_args: object) -> None:
+        level = self.policy.get_level(self.password_var.get())
+        descriptions = {0: "Weak", 1: "Good", 2: "Strong"}
+        self.strength_var.set(descriptions[level])
+        colors = {0: DANGER, 1: "#e6b325", 2: ACCENT}
+        for index, bar in enumerate(getattr(self, "_strength_bars", [])):
+            bar.configure(
+                fg_color=colors[level]
+                if index <= level and self.password_var.get()
+                else TRACK
+            )
+
+    def _parse_uris(self, value: str) -> list[str]:
+        """Split extra match URIs. The primary URL stays in its own field."""
+        parts = value.replace("\n", ",").split(",")
+        return [self._normalize_url(part) for part in parts if part.strip()]
+
+    def _copy_item_code(self) -> None:
+        """Copy the current TOTP code for this item. The secret stays in the vault."""
+        code = current_code(self.item_totp_var.get().strip())
+        if not code:
+            self.status_var.set("Add an item authenticator secret first.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(code)
+        self.status_var.set("Authenticator code copied.")
+
+    def _normalize_url(self, value: str) -> str:
+        text = value.strip()
+        if not text:
+            return ""
+        if text.startswith(("http://", "https://")):
+            return text
+        return f"https://{text}"
+
+    def _current_targets(self):
+        return open_targets(
+            self.url_var.get(),
+            self._parse_uris(self.uris_var.get()),
+            self.service_var.get() or "This account",
+        )
+
+    def _sync_open_menu(self) -> None:
+        menu = self.open_menu
+        if menu is None or not menu.winfo_exists():
+            return
+        targets = self._current_targets()
+        self._open_targets = {
+            f"{target.label} · {target.host}": target.url for target in targets
+        }
+        labels = list(self._open_targets) or ["Add a URL first"]
+        menu.configure(values=labels)
+        chosen = preferred_target(targets)
+        self.open_choice.set(
+            f"{chosen.label} · {chosen.host}" if chosen is not None else labels[0]
+        )
+
+    def _open_chosen(self) -> None:
+        url = self._open_targets.get(self.open_choice.get(), "")
+        if self.selected_account_id:
+            self._open_login(self.selected_account_id, url)
+            return
+        if not url:
+            self.status_var.set("Add a URL, then open it from My account.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(self.password_var.get())
+        webbrowser.open(url)
+        self.status_var.set(
+            "Opening that page. Save the login so HAVELOCK Vault can fill it next time."
+        )
+
+    def _open_from_list(self, account_id: str, widget) -> None:
+        account = self.store.get(account_id)
+        if account is None:
+            self.status_var.set("That login is no longer in the vault.")
+            return
+        targets = open_targets(account.url, account.uris, account.service)
+        if len(targets) <= 1:
+            self._open_login(account_id, targets[0].url if targets else "")
+            return
+        menu = tk.Menu(
+            self,
+            tearoff=0,
+            bg=PANEL,
+            fg=TEXT,
+            activebackground=ACCENT_DIM,
+            activeforeground=TEXT,
+            borderwidth=0,
+        )
+        for target in targets:
+            menu.add_command(
+                label=f"{target.label}   {target.host}",
+                command=lambda account_id=account_id, url=target.url: self._open_login(
+                    account_id, url
+                ),
+            )
+        try:
+            menu.tk_popup(
+                widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height()
+            )
+        finally:
+            menu.grab_release()
+
+    def _open_login(self, account_id: str, url: str = "") -> None:
+        account = self.store.get(account_id)
+        if account is None:
+            self.status_var.set("That login is no longer in the vault.")
+            return
+        targets = open_targets(account.url, account.uris, account.service)
+        page = http_url(url)
+        chosen = next((target for target in targets if target.url == page), None)
+        if page and chosen is None:
+            typed = next(
+                (target for target in self._current_targets() if target.url == page),
+                None,
+            )
+            label = typed.label if typed is not None else "this page"
+            opened = account.with_updates(last_opened=utc_now())
+            self.store.add_or_update(opened)
+            self.clipboard_clear()
+            self.clipboard_append(opened.password)
+            webbrowser.open(page)
+            self.status_var.set(
+                f"Opening {opened.service} · {label}. The password is on the clipboard. Use the browser extension to fill it."
+            )
+            self._refresh_account_list()
+            return
+        if chosen is None:
+            chosen = preferred_target(targets)
+        if chosen is None:
+            self.status_var.set(f"Add a URL for {account.service} before opening it.")
+            self._select_account(account_id)
+            return
+        opened = account.with_updates(last_opened=utc_now())
+        self.store.add_or_update(opened)
+        self.clipboard_clear()
+        self.clipboard_append(opened.password)
+        webbrowser.open(chosen.url)
+        self.status_var.set(
+            f"Opening {opened.service} · {chosen.label}. The password is on the clipboard. Use the browser extension to fill it."
+        )
+        self._refresh_account_list()
+
+    def _can_add_application(self) -> bool:
+        count = len(self.store.data.accounts)
+        plan = self._active_plan()
+        limit = capacity_for(plan)
+        if limit is None or count < limit:
+            return True
+        self._show_upgrade_popup(next_plan(plan))
+        return False
+
+    def _with_password_stamp(
+        self, existing: AccountEntry, **changes: object
+    ) -> AccountEntry:
+        if changes.get("password") != existing.password:
+            changes["password_set_at"] = utc_now()
+        return existing.with_updates(**changes)
+
+    def _account_due(self, account: AccountEntry) -> bool:
+        started = account.password_set_at or account.updated_at
+        return password_is_due(started, self.store.data.rotation_days, utc_now())
+
+    def _due_accounts(self) -> list[AccountEntry]:
+        return [
+            account
+            for account in self.store.data.accounts
+            if self._account_due(account)
+        ]
+
+    def _set_rotation_days(self, days: int) -> None:
+        self.store.data.rotation_days = days
+        try:
+            self.store.save()
+        except VaultStoreError as exc:
+            self.status_var.set(str(exc))
+            return
+        self.status_var.set(
+            "Password reset is off."
+            if days <= 0
+            else f"Passwords reset every {days} days."
+        )
+        self._show_about()
+
+    def _sync_after_change(self) -> None:
+        """Push the encrypted vault when this Mac already shares it with other devices."""
+        email = self.store.data.billing_email.strip().lower()
+        master = self.store._master_password or ""
+        if not email or not master:
+            if self._auto_sync and master:
+                self.after(12000, self._sync_after_change)
+            return
+
+        def work() -> None:
+            if not self._sync_lock.acquire(blocking=False):
+                if self._auto_sync:
+                    self.after(12000, self._sync_after_change)
+                return
+            try:
+                message = sync_desktop_vault(self.store, email, master)
+            except (VaultSyncError, VaultStoreError, OSError):
+                message = ""
+            finally:
+                self._sync_lock.release()
+
+            def done(status: str = message) -> None:
+                if status and "already matches" not in status:
+                    self.status_var.set(status)
+                    if (
+                        self.account_list is not None
+                        and self.account_list.winfo_exists()
+                    ):
+                        self._refresh_account_list()
+                if self._auto_sync and self.store._master_password:
+                    self.after(12000, self._sync_after_change)
+
+            self.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _sync_shared_vault(self) -> None:
+        """Merge this Mac vault with the envelope the browser uses."""
+        if not self.store._master_password:
+            self.status_var.set("Unlock the vault before syncing.")
+            return
+        email = self.store.data.billing_email.strip().lower()
+        if not email:
+            self._ask_sync_email()
+            return
+        self._run_shared_sync(email)
+
+    def _ask_sync_email(self) -> None:
+        popup = ctk.CTkToplevel(self)
+        popup.title("Sync HAVELOCK")
+        popup.geometry("420x220")
+        popup.configure(fg_color=PANEL)
+        ctk.CTkLabel(
+            popup,
+            text="Use the same email on this computer and in the browser.",
+            wraplength=360,
+            text_color=TEXT,
+        ).pack(padx=20, pady=(20, 8))
+        email_var = tk.StringVar(value=self.store.data.billing_email)
+        entry = ctk.CTkEntry(popup, textvariable=email_var, width=320, fg_color=FIELD)
+        entry.pack(pady=8)
+        entry.focus()
+
+        def start() -> None:
+            email = email_var.get().strip().lower()
+            popup.destroy()
+            if not email:
+                self.status_var.set("Enter the email this vault uses in the browser.")
+                return
+            self._run_shared_sync(email)
+
+        self._btn(popup, "Sync", start, role="primary", width=120).pack(pady=12)
+
+    def _run_shared_sync(self, email: str) -> None:
+        master = self.store._master_password or ""
+        self.status_var.set("Syncing the encrypted vault…")
+
+        def work() -> None:
+            try:
+                message = sync_desktop_vault(self.store, email, master)
+            except (VaultSyncError, VaultStoreError, OSError) as exc:
+                self.after(0, lambda exc=exc: self.status_var.set(str(exc)))
+                return
+            self.after(0, lambda message=message: self._finish_shared_sync(message))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_shared_sync(self, message: str) -> None:
+        self.status_var.set(message)
+        if self.account_list is not None and self.account_list.winfo_exists():
+            self._refresh_account_list()
+
+    def _install_mac_about(self) -> None:
+        """Point the macOS application menu About item at HAVELOCK's version panel."""
+        if sys.platform != "darwin":
+            return
+        for command in ("tkAboutDialog", "::tk::mac::ShowAbout"):
+            try:
+                self.createcommand(command, self._macos_about)
+            except tk.TclError:
+                continue
+
+    def _macos_about(self) -> None:
+        """Show version and product information from the Mac menu bar."""
+        popup = ctk.CTkToplevel(self)
+        popup.title("About HAVELOCK Vault")
+        popup.geometry("440x420")
+        popup.resizable(False, False)
+        popup.configure(fg_color="#09090b")
+        popup.attributes("-topmost", True)
+        ctk.CTkLabel(
+            popup, image=self._mark("about-menu", app_icon(128), (72, 72)), text=""
+        ).pack(pady=(28, 8))
+        ctk.CTkLabel(
+            popup,
+            text="HAVELOCK Vault",
+            font=ctk.CTkFont(size=22, weight="bold"),
+            text_color="#fafafa",
+        ).pack()
+        ctk.CTkLabel(
+            popup,
+            text=f"Version {APP_VERSION}",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color="#7c6cf5",
+        ).pack(pady=(4, 12))
+        ctk.CTkLabel(
+            popup,
+            text=(
+                f"{PRODUCT_SITE_NOTE}\n\n"
+                "Mac, Linux, and Windows. Download only from https://gethavelock.com.\n"
+                "Open-source, zero-knowledge, self-hosted."
+            ),
+            wraplength=380,
+            justify="left",
+            text_color="#a1a1aa",
+        ).pack(padx=28)
+        ctk.CTkButton(
+            popup,
+            text="Close",
+            width=120,
+            fg_color="#221f33",
+            hover_color="#9b8cff",
+            text_color="#7c6cf5",
+            command=popup.destroy,
+        ).pack(pady=18)
+
+    def _show_about(self) -> None:
+        self._clear_root()
+        frame = ctk.CTkFrame(self._page, fg_color="transparent")
+        frame.pack(expand=True, fill="both", padx=16, pady=8)
+        ctk.CTkLabel(
+            frame,
+            text=f"About HAVELOCK Vault  ·  Version {APP_VERSION}",
+            font=ctk.CTkFont(size=22, weight="bold"),
+            text_color=ACCENT,
+        ).pack(anchor="w", pady=(4, 8))
+        ctk.CTkLabel(
+            frame,
+            text=(
+                "HAVELOCK Vault remembers logins so you do not have to. "
+                "Open a saved site, then fill the login with the browser extension or paste the copied password.\n\n"
+                "HAVELOCK Vault runs on Mac, Linux, and Windows. "
+                "The master password, recovery key, and saved logins stay encrypted on this computer. "
+                "A self-hosted server stores only that encrypted vault.\n\n"
+                f"{PRODUCT_SITE_NOTE}\n"
+                "Community: unlimited logins on this device. "
+                "Personal: $2/month billed annually. "
+                "Families: $4.50/month billed annually, up to 6 people. "
+                "Teams: $4.50 per user each month. "
+                "Enterprise: $8 per user each month.\n\n"
+                "Download the desktop app for Mac, Linux, or Windows only from https://gethavelock.com. "
+                "Drag the HAVELOCK VAULT title on the lock to move this window.\n\n"
+                "Data on this computer: application name, username, password, URL, related pages, notes, and site logos. "
+                "Each logo is that site's own icon. Passwords stay encrypted. "
+                "Cloud sync, if you subscribe, uploads only the encrypted vault plus the billing email."
+            ),
+            wraplength=820,
+            justify="left",
+            text_color=TEXT,
+        ).pack(anchor="w", pady=(0, 12))
+        ctk.CTkLabel(
+            frame,
+            text="Recurring password reset",
+            font=ctk.CTkFont(size=16, weight="bold"),
+            text_color=ACCENT,
+        ).pack(anchor="w", pady=(4, 4))
+        due = self._due_accounts()
+        due_text = (
+            "No passwords are due."
+            if not due
+            else "Due now: " + ", ".join(account.service for account in due)
+        )
+        ctk.CTkLabel(
+            frame, text=due_text, text_color=MUTED, wraplength=820, justify="left"
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            frame,
+            text="HAVELOCK Vault prepares a new password on this schedule. You confirm it on the site, so a reset never locks you out.",
+            text_color=MUTED,
+            wraplength=820,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 8))
+        choices = ctk.CTkFrame(frame, fg_color="transparent")
+        choices.pack(anchor="w", pady=4)
+        for label, days in (
+            ("30 days", 30),
+            ("60 days", 60),
+            ("90 days", 90),
+            ("180 days", 180),
+            ("Off", 0),
+        ):
+            selected = self.store.data.rotation_days == days
+            ctk.CTkButton(
+                choices,
+                text=label,
+                width=90,
+                fg_color=ACCENT_DIM if selected else FIELD,
+                text_color=ACCENT,
+                command=lambda days=days: self._set_rotation_days(days),
+            ).pack(side="left", padx=4)
+        docs = ctk.CTkFrame(frame, fg_color="transparent")
+        docs.pack(anchor="w", pady=(8, 0))
+        ctk.CTkButton(
+            docs,
+            text="Privacy policy",
+            command=lambda: self._show_policy("Privacy policy", "privacy-policy.md"),
+            fg_color=FIELD,
+            text_color=ACCENT,
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            docs,
+            text="Terms and conditions",
+            command=lambda: self._show_policy("Terms and conditions", "terms.md"),
+            fg_color=FIELD,
+            text_color=ACCENT,
+        ).pack(side="left")
+        ctk.CTkButton(
+            frame,
+            text="Back to vault",
+            command=self._show_main_screen,
+            fg_color=ACCENT_DIM,
+            text_color=ACCENT,
+        ).pack(anchor="w", pady=16)
+
+    def _show_upgrade_popup(self, focus: str | None = None) -> None:
+        popup = ctk.CTkToplevel(self)
+        popup.title("HAVELOCK Vault pricing")
+        popup.geometry("640x720")
+        self._style_popup(popup, "Pricing")
+        popup.grab_set()
+        offer = next(
+            (plan for plan in PLAN_CATALOG if plan["code"] == focus),
+            None,
+        )
+        headline = (
+            f"Move to {offer['name']} · {offer['label']}"
+            if offer
+            else "Subscription pricing"
+        )
+        ctk.CTkLabel(
+            popup,
+            text=headline,
+            font=ctk.CTkFont(size=22, weight="bold"),
+            text_color=TEXT,
+        ).pack(padx=24, pady=(24, 4))
+        ctk.CTkLabel(
+            popup,
+            text="HAVELOCK Vault is open source, zero-knowledge, and self-hosted. Stripe bills the paid plans.",
+            wraplength=500,
+            text_color=MUTED,
+        ).pack(padx=24, pady=(0, 12))
+
+        email_var = tk.StringVar(value=self.store.data.billing_email)
+        ctk.CTkEntry(
+            popup,
+            textvariable=email_var,
+            width=360,
+            fg_color=FIELD,
+            placeholder_text="Billing email",
+        ).pack(pady=(0, 12))
+
+        def remember_email() -> str:
+            email = email_var.get().strip().lower()
+            self.store.data.billing_email = email
+            try:
+                self.store.save()
+            except VaultStoreError as exc:
+                self.status_var.set(str(exc))
+                return ""
+            return email
+
+        seat_var = tk.StringVar(value="1")
+        ctk.CTkEntry(
+            popup,
+            textvariable=seat_var,
+            width=120,
+            fg_color=FIELD,
+            placeholder_text="Seats",
+        ).pack(pady=(0, 8))
+
+        def subscribe(plan_code: str, interval: str, per_seat: bool) -> None:
+            email = remember_email()
+            if not email:
+                self.status_var.set("Enter the email Stripe should bill.")
+                return
+            try:
+                quantity = int(seat_var.get().strip() or "1") if per_seat else 1
+            except ValueError:
+                self.status_var.set("Enter a seat count.")
+                return
+            try:
+                webbrowser.open(
+                    start_checkout(email, plan_code, interval or "year", quantity)
+                )
+            except RuntimeError as exc:
+                self.status_var.set(str(exc))
+                return
+            self.status_var.set(
+                "Stripe Checkout is open. Access updates after the webhook."
+            )
+
+        plans = ctk.CTkScrollableFrame(popup, fg_color="transparent")
+        plans.pack(fill="both", expand=True, padx=12, pady=4)
+
+        for plan in PLAN_CATALOG:
+            row = ctk.CTkFrame(
+                plans, fg_color=PANEL, border_width=1, border_color=ACCENT_DIM
+            )
+            row.pack(fill="x", padx=24, pady=6)
+            ctk.CTkLabel(
+                row,
+                text=f"{plan['name']}  ·  {plan['label']}",
+                text_color=TEXT,
+                font=ctk.CTkFont(size=15, weight="bold"),
+            ).pack(anchor="w", padx=14, pady=(10, 0))
+            ctk.CTkLabel(row, text=plan["detail"], text_color=MUTED).pack(
+                anchor="w", padx=14, pady=(0, 8)
+            )
+            if plan["code"] == "local":
+                ctk.CTkButton(
+                    row,
+                    text="Check subscription",
+                    command=lambda: self._refresh_subscription(remember_email, popup),
+                    fg_color=FIELD,
+                    text_color=TEXT,
+                ).pack(anchor="w", padx=14, pady=(0, 12))
+            else:
+                ctk.CTkButton(
+                    row,
+                    text=f"Subscribe · {plan['label']}",
+                    command=lambda code=plan["code"], interval=plan.get("interval") or "year", per_seat=bool(plan.get("perSeat")): (
+                        subscribe(code, interval, per_seat)
+                    ),
+                    fg_color=ACCENT_DIM,
+                    hover_color="#9b8cff",
+                    text_color=ACCENT,
+                ).pack(anchor="w", padx=14, pady=(0, 12))
+
+        ctk.CTkLabel(
+            popup,
+            text="Personal and Families are billed annually. Teams and Enterprise use the seat count. Stripe Tax is off until a tax registration is active.",
+            text_color=MUTED,
+        ).pack(pady=(8, 12))
+
+    def _refresh_subscription(self, remember_email, popup) -> None:
+        email = remember_email()
+        if email and subscription_unlocks_more_apps(email):
+            popup.destroy()
+            self.status_var.set(
+                "Subscription is active. You can save more applications."
+            )
+            return
+        self.status_var.set("No active Stripe subscription found for that email.")
+
+    def _open_signup_popup(
+        self,
+        application: str = "",
+        existing: AccountEntry | None = None,
+        site_url: str = "",
+    ) -> None:
+        """Offer to save a new login or reset the password for the front application."""
+        if self._companion_popup is not None and self._companion_popup.winfo_exists():
+            return
+        popup = ctk.CTkToplevel(self)
+        self._companion_popup = popup
+        popup.title("HAVELOCK Vault")
+        popup.geometry("480x560")
+        self._style_popup(popup, "New login")
+        popup.protocol("WM_DELETE_WINDOW", lambda: self._close_companion(popup))
+
+        service = tk.StringVar(value=application)
+        username = tk.StringVar(value=existing.username if existing else "")
+        password = tk.StringVar(value=generate_password())
+        url = tk.StringVar(value=existing.url if existing else site_url)
+        heading = "Update this login?" if existing else "Save this login?"
+        detail = (
+            f"{application} is already in your vault. Save a new password or dismiss this."
+            if existing
+            else "A new app or site came forward. Save the login now. It stays encrypted on this computer."
+        )
+        ctk.CTkLabel(
+            popup,
+            text=heading,
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color=ACCENT,
+        ).pack(anchor="w", padx=28, pady=(18, 2))
+        ctk.CTkLabel(
+            popup, text=detail, wraplength=400, text_color=MUTED, justify="left"
+        ).pack(anchor="w", padx=28, pady=(0, 4))
+        self._labeled_field(popup, "Application", service)
+        self._labeled_field(popup, "Username", username)
+        self._labeled_field(popup, "URL", url)
+        self._labeled_field(popup, "Password", password, secret=True)
+
+        def regenerate() -> None:
+            password.set(generate_password())
+
+        def save_login() -> None:
+            if existing is None and not self._can_add_application():
+                return
+            try:
+                if existing is None:
+                    account = AccountEntry(
+                        service=service.get(),
+                        username=username.get(),
+                        password=password.get(),
+                        url=self._normalize_url(url.get()),
+                        password_set_at=utc_now(),
+                    )
+                else:
+                    account = self._with_password_stamp(
+                        existing,
+                        service=service.get(),
+                        username=username.get(),
+                        password=password.get(),
+                        url=self._normalize_url(url.get()),
+                    )
+                self.store.add_or_update(account)
+            except (ValidationError, ValueError, VaultStoreError) as exc:
+                self.status_var.set(f"Could not save login: {exc}")
+                return
+            self.clipboard_clear()
+            self.clipboard_append(password.get())
+            verb = "Reset" if existing else "Saved"
+            self.status_var.set(
+                f"{verb} {account.service}. The password is on the clipboard."
+            )
+            self._refresh_account_list()
+            self._close_companion(popup)
+
+        actions = ctk.CTkFrame(popup, fg_color="transparent")
+        actions.pack(pady=14)
+        ctk.CTkButton(
+            actions,
+            text="Generate",
+            command=regenerate,
+            fg_color=FIELD,
+            text_color=ACCENT,
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(
+            actions,
+            text="Reset password" if existing else "Save with HAVELOCK",
+            command=save_login,
+            fg_color=ACCENT_DIM,
+            text_color=ACCENT,
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(
+            actions,
+            text="Not now",
+            command=lambda: self._close_companion(popup),
+            fg_color=FIELD,
+            text_color=MUTED,
+        ).pack(side="left", padx=4)
+
+    def _close_companion(self, popup: ctk.CTkToplevel) -> None:
+        if self._companion_popup is popup:
+            self._companion_popup = None
+        if popup.winfo_exists():
+            popup.destroy()
+
+    def _export_vault(self) -> None:
+        """Write the already encrypted vault file to a path the user chooses."""
+        if not self.store.exists:
+            self.status_var.set("Create or unlock a vault before exporting.")
+            return
+        target = filedialog.asksaveasfilename(
+            title="Export encrypted vault",
+            defaultextension=".enc",
+            filetypes=[("Encrypted vault", "*.enc"), ("All files", "*.*")],
+        )
+        if not target:
+            return
+        try:
+            Path(target).write_bytes(self.store.vault_path.read_bytes())
+            Path(target).chmod(0o600)
+        except OSError as exc:
+            self.status_var.set(f"Could not export the vault: {exc}")
+            return
+        self.status_var.set("Encrypted vault exported. The file stays ciphertext.")
+
+    def _restore_vault_export(self) -> None:
+        """Replace the local vault with an encrypted export after confirmation."""
+        source = filedialog.askopenfilename(
+            title="Restore encrypted vault",
+            filetypes=[("Encrypted vault", "*.enc"), ("All files", "*.*")],
+        )
+        if not source:
+            return
+        if not messagebox.askyesno(
+            "Restore vault",
+            "Replace the vault on this computer with the selected encrypted export?",
+        ):
+            return
+        try:
+            payload = Path(source).read_bytes()
+            if self.store.exists:
+                backup = self.store.vault_path.with_suffix(".enc.bak")
+                backup.write_bytes(self.store.vault_path.read_bytes())
+                backup.chmod(0o600)
+            self.store.vault_path.write_bytes(payload)
+            self.store.vault_path.chmod(0o600)
+        except OSError as exc:
+            self.status_var.set(f"Could not restore the vault: {exc}")
+            return
+        self._lock_vault(broadcast=False)
+        self.status_var.set(
+            "Encrypted vault restored. Unlock it with the master password."
+        )
+
+    def _import_vault(self) -> None:
+        """Import logins from a local export file. Plaintext stays on this computer."""
+        if not self.store._master_password:
+            self.status_var.set("Unlock the vault before importing.")
+            return
+        source = filedialog.askopenfilename(
+            title="Import passwords",
+            filetypes=[
+                ("Password exports", "*.csv *.json *.1pux"),
+                ("All files", "*.*"),
+            ],
+        )
+        if not source:
+            return
+        if not messagebox.askyesno(
+            "Import passwords",
+            "This file is plaintext. HAVELOCK will read it only on this computer. "
+            "Delete the export file after the import finishes.",
+        ):
+            return
+        from vault_import import ImportError, import_export
+
+        try:
+            report = import_export(Path(source))
+        except ImportError as exc:
+            self.status_var.set(str(exc))
+            return
+        for entry in report.imported:
+            self.store.data.upsert_account(entry)
+        try:
+            self.store.save()
+        except VaultStoreError as exc:
+            self.status_var.set(str(exc))
+            return
+        self._refresh_account_list()
+        popup = ctk.CTkToplevel(self)
+        popup.title("Import report")
+        popup.geometry("560x420")
+        self._style_popup(popup, "Import")
+        box = ctk.CTkTextbox(popup, width=520, height=340)
+        box.pack(padx=16, pady=16)
+        box.insert("1.0", report.summary())
+        box.configure(state="disabled")
+        self.status_var.set(
+            f"Imported {len(report.imported)} login(s). Delete the export file."
+        )
+
+    def _create_passkey(self) -> None:
+        """Create a Havelock-held passkey for the selected login."""
+        if not self.selected_account_id:
+            self.status_var.set("Select a login before creating a passkey.")
+            return
+        account = self.store.get(self.selected_account_id)
+        if account is None:
+            self.status_var.set("Select a login before creating a passkey.")
+            return
+        from account_links import host_for
+        from passkey_service import PasskeyError, assert_passkey, create_passkey
+
+        rp_id = host_for(account.url) or account.service
+        try:
+            credential = create_passkey(rp_id, account.username)
+            assertion = assert_passkey(credential, b"havelock-self-check", rp_id)
+        except PasskeyError as exc:
+            self.status_var.set(str(exc))
+            return
+        account.webauthn = [*account.webauthn, credential]
+        try:
+            self.store.add_or_update(account)
+        except VaultStoreError as exc:
+            self.status_var.set(str(exc))
+            return
+        self.status_var.set(
+            f"Passkey created for {rp_id}. Counter {assertion['signCount']}. "
+            "OS passkey fill still needs a native provider."
+        )
+
+    def _share_selected(self) -> None:
+        """Share the selected login with another person after fingerprint check."""
+        if not self.selected_account_id:
+            self.status_var.set("Select a login before sharing.")
+            return
+        account = self.store.get(self.selected_account_id)
+        if account is None:
+            self.status_var.set("Select a login before sharing.")
+            return
+        owner_email = self._pair_email()
+        if not owner_email:
+            self.status_var.set("An email is required before sharing.")
+            return
+        popup = ctk.CTkInputDialog(
+            text="Enter the email of the person who should receive this login.",
+            title="Share login",
+        )
+        member_email = (popup.get_input() or "").strip().lower()
+        if not member_email:
+            return
+        from device_store import load_or_create_device
+        from share_crypto import (
+            new_collection_key,
+            new_item_key,
+            seal_item,
+            sign_membership,
+            sign_write,
+            wrap_collection_key,
+            wrap_item_key,
+        )
+        from vault_sync import (
+            add_share_member,
+            create_share,
+            lookup_share_keys,
+            put_share_item,
+        )
+
+        try:
+            directory = lookup_share_keys(owner_email, member_email)
+        except VaultSyncError as exc:
+            self.status_var.set(str(exc))
+            return
+        fingerprint = directory["fingerprint"]
+        if not messagebox.askyesno(
+            "Verify fingerprint",
+            f"Confirm this safety number with {member_email} on a trusted channel:\n\n"
+            f"{fingerprint}\n\n"
+            "A viewer who can use a secret can also copy it.",
+        ):
+            return
+        device = load_or_create_device()
+        share_id = f"shr_{account.id[:12]}"
+        collection_key = new_collection_key()
+        owner_membership = {
+            "shareId": share_id,
+            "memberEmail": owner_email,
+            "role": "owner",
+            "hpkePublicKey": device["hpkePublicKey"],
+            "signPublicKey": device["signPublicKey"],
+            "revision": 1,
+        }
+        try:
+            create_share(
+                owner_email,
+                {
+                    "id": share_id,
+                    "name": account.service,
+                    "wrappedKey": wrap_collection_key(
+                        collection_key, device["hpkePublicKey"]
+                    ),
+                    "membershipSignature": sign_membership(
+                        device["signPrivateKey"], owner_membership
+                    ),
+                    "hpkePublicKey": device["hpkePublicKey"],
+                    "signPublicKey": device["signPublicKey"],
+                },
+            )
+            member_membership = {
+                "shareId": share_id,
+                "memberEmail": member_email,
+                "role": "viewer",
+                "hpkePublicKey": directory["hpkePublicKey"],
+                "signPublicKey": directory["signPublicKey"],
+                "revision": 2,
+            }
+            add_share_member(
+                owner_email,
+                share_id,
+                {
+                    "email": member_email,
+                    "role": "viewer",
+                    "wrappedKey": wrap_collection_key(
+                        collection_key, directory["hpkePublicKey"]
+                    ),
+                    "membershipSignature": sign_membership(
+                        device["signPrivateKey"], member_membership
+                    ),
+                    "hpkePublicKey": directory["hpkePublicKey"],
+                    "signPublicKey": directory["signPublicKey"],
+                    "revision": 2,
+                },
+            )
+            item_key = new_item_key()
+            sealed = seal_item(
+                item_key,
+                {
+                    "service": account.service,
+                    "username": account.username,
+                    "password": account.password,
+                    "url": account.url,
+                },
+                account.id,
+                1,
+            )
+            put_share_item(
+                owner_email,
+                share_id,
+                {
+                    "id": account.id,
+                    "revision": 1,
+                    "ciphertext": sealed["ciphertext"],
+                    "nonce": sealed["nonce"],
+                    "wrappedItemKey": json.dumps(
+                        wrap_item_key(item_key, collection_key)
+                    ),
+                    "signature": sign_write(
+                        device["signPrivateKey"],
+                        {
+                            "shareId": share_id,
+                            "itemId": account.id,
+                            "revision": 1,
+                            "ciphertext": sealed["ciphertext"],
+                        },
+                    ),
+                },
+            )
+            from vault_sync import remember_share
+
+            remember_share(share_id, collection_key, [account.id], account.service)
+        except VaultSyncError as exc:
+            self.status_var.set(str(exc))
+            return
+        self.status_var.set(
+            f"Shared {account.service} with {member_email}. They can copy what they can use."
+        )
+
+    def _show_shares(self) -> None:
+        """List shares, remove a member, and rotate keys after removal."""
+        email = self._pair_email()
+        if not email:
+            self.status_var.set("An email is required before shares can be listed.")
+            return
+        from vault_sync import (
+            get_share,
+            list_shares,
+            remove_share_member,
+            rotate_owned_share,
+        )
+
+        popup = ctk.CTkToplevel(self)
+        popup.title("Shared logins")
+        popup.geometry("560x560")
+        self._style_popup(popup, "Shares")
+        status = ctk.CTkLabel(popup, text="Loading shares…", text_color=MUTED)
+        status.pack(padx=20, pady=(16, 8))
+        listing = ctk.CTkFrame(popup, fg_color="transparent")
+        listing.pack(fill="both", expand=True, padx=16, pady=8)
+
+        def refresh() -> None:
+            for child in listing.winfo_children():
+                child.destroy()
+            try:
+                shares = list_shares(email)
+            except VaultSyncError as exc:
+                status.configure(text=str(exc))
+                return
+            status.configure(text=f"{len(shares)} share(s).")
+            if not shares:
+                ctk.CTkLabel(
+                    listing,
+                    text="No shared logins yet. Select a login and use Share.",
+                    text_color=MUTED,
+                    wraplength=500,
+                ).pack(pady=12)
+                return
+            for share in shares:
+                row = ctk.CTkFrame(listing, fg_color=FIELD)
+                row.pack(fill="x", pady=4)
+                note = " · rotate keys" if share.get("needsRotation") else ""
+                ctk.CTkLabel(
+                    row,
+                    text=(
+                        f"{share.get('name')} · {share.get('role')}\n"
+                        f"{share.get('id')}{note}"
+                    ),
+                    text_color=TEXT,
+                    justify="left",
+                ).pack(side="left", padx=10, pady=8)
+                if share.get("role") == "owner":
+                    ctk.CTkButton(
+                        row,
+                        text="Manage",
+                        width=80,
+                        command=lambda share_id=share["id"]: manage(share_id),
+                        fg_color=ACCENT_DIM,
+                        text_color=ACCENT,
+                    ).pack(side="right", padx=8)
+
+        def manage(share_id: str) -> None:
+            try:
+                detail = get_share(email, share_id)
+            except VaultSyncError as exc:
+                status.configure(text=str(exc))
+                return
+            members = [
+                member
+                for member in detail.get("members") or []
+                if member.get("email") != email
+            ]
+            if not members and not detail.get("needsRotation"):
+                status.configure(text="This share has no other members.")
+                return
+            if members:
+                member_email = members[0]["email"]
+                if messagebox.askyesno(
+                    "Remove member",
+                    f"Remove {member_email} from this share and rotate the keys?",
+                ):
+                    try:
+                        remove_share_member(email, share_id, member_email)
+                        rotate_owned_share(self.store, email, share_id)
+                    except VaultSyncError as exc:
+                        status.configure(text=str(exc))
+                        return
+                    self.status_var.set(
+                        f"Removed {member_email} and rotated the share keys."
+                    )
+                    refresh()
+                    return
+            if detail.get("needsRotation") and messagebox.askyesno(
+                "Rotate keys",
+                "A member was removed. Rotate the share keys now?",
+            ):
+                try:
+                    rotate_owned_share(self.store, email, share_id)
+                except VaultSyncError as exc:
+                    status.configure(text=str(exc))
+                    return
+                self.status_var.set("Share keys rotated.")
+                refresh()
+
+        refresh()
+
+    def _pair_email(self) -> str:
+        email = self.store.data.billing_email.strip().lower() or self._trust_email()
+        if email:
+            return email
+        popup = ctk.CTkInputDialog(
+            text="Enter the email this vault uses for sync and phone pairing.",
+            title="Pair a phone",
+        )
+        entered = (popup.get_input() or "").strip().lower()
+        if entered:
+            self.store.data.billing_email = entered
+            self._remember_trust_email(entered)
+            try:
+                self.store.save()
+            except VaultStoreError as exc:
+                self.status_var.set(str(exc))
+                return ""
+        return entered
+
+    def _show_devices(self) -> None:
+        """Show this desktop and any trusted phones."""
+        email = self._pair_email()
+        if not email:
+            self.status_var.set("An email is required before devices can be listed.")
+            return
+        from device_store import load_or_create_device
+        from vault_sync import list_trusted_devices, revoke_trusted_device
+
+        popup = ctk.CTkToplevel(self)
+        popup.title("Trusted devices")
+        popup.geometry("520x520")
+        self._style_popup(popup, "Devices")
+        local = load_or_create_device()
+        ctk.CTkLabel(
+            popup,
+            text=f"This desktop fingerprint: {local.get('fingerprint', '')}",
+            text_color=ACCENT,
+            wraplength=460,
+        ).pack(padx=20, pady=(16, 8))
+        status = ctk.CTkLabel(popup, text="Loading trusted devices…", text_color=MUTED)
+        status.pack(padx=20, pady=(0, 8))
+        listing = ctk.CTkFrame(popup, fg_color="transparent")
+        listing.pack(fill="both", expand=True, padx=16, pady=8)
+
+        def refresh() -> None:
+            for child in listing.winfo_children():
+                child.destroy()
+            try:
+                devices = list_trusted_devices(email)
+            except VaultSyncError as exc:
+                status.configure(text=str(exc))
+                return
+            status.configure(text=f"{len(devices)} trusted device(s).")
+            for device in devices:
+                row = ctk.CTkFrame(listing, fg_color=FIELD)
+                row.pack(fill="x", pady=4)
+                ctk.CTkLabel(
+                    row,
+                    text=(
+                        f"{device.get('deviceName')} · {device.get('platform')}\n"
+                        f"{device.get('fingerprint')}"
+                    ),
+                    text_color=TEXT,
+                    justify="left",
+                ).pack(side="left", padx=10, pady=8)
+                if device.get("deviceId") != local.get("deviceId"):
+                    ctk.CTkButton(
+                        row,
+                        text="Revoke",
+                        width=80,
+                        command=lambda device_id=device["deviceId"]: revoke_and_refresh(
+                            device_id
+                        ),
+                        fg_color=ACCENT_DIM,
+                        text_color=ACCENT,
+                    ).pack(side="right", padx=8)
+
+        def revoke_and_refresh(device_id: str) -> None:
+            try:
+                revoke_trusted_device(email, device_id)
+            except VaultSyncError as exc:
+                status.configure(text=str(exc))
+                return
+            refresh()
+
+        ctk.CTkButton(
+            popup,
+            text="Pair a phone",
+            command=lambda: (popup.destroy(), self._start_phone_pair()),
+            fg_color=ACCENT_DIM,
+            text_color=ACCENT,
+        ).pack(pady=(0, 16))
+        refresh()
+
+    def _start_phone_pair(self) -> None:
+        """Show a short-lived QR so the phone app can request approval."""
+        email = self._pair_email()
+        if not email:
+            self.status_var.set("An email is required before pairing a phone.")
+            return
+        try:
+            from vault_sync import start_pairing
+
+            ticket = start_pairing(email)
+        except VaultSyncError as exc:
+            self.status_var.set(str(exc))
+            return
+        popup = ctk.CTkToplevel(self)
+        popup.title("Pair a phone")
+        popup.geometry("520x680")
+        self._style_popup(popup, "Pair phone")
+        qr_payload = json.dumps(
+            {
+                "api": ticket.get("api"),
+                "email": email,
+                "ticketId": ticket["ticketId"],
+                "secret": ticket["secret"],
+                "matchCode": ticket["matchCode"],
+                "fingerprint": ticket["approverFingerprint"],
+                "expiresAt": ticket["expiresAt"],
+            }
+        )
+        ctk.CTkLabel(
+            popup,
+            text="Scan this code with Havelock Vault on your phone.",
+            text_color=TEXT,
+        ).pack(padx=20, pady=(20, 8))
+        qr_image = ctk.CTkImage(
+            light_image=Image.open(io.BytesIO(qr_png(qr_payload))),
+            size=(220, 220),
+        )
+        popup.qr_image = qr_image
+        ctk.CTkLabel(popup, image=qr_image, text="").pack(pady=12)
+        ctk.CTkLabel(
+            popup,
+            text=f"Desktop fingerprint {ticket['approverFingerprint']}",
+            text_color=MUTED,
+        ).pack()
+        ctk.CTkLabel(
+            popup,
+            text=f"Match code {ticket['matchCode']}",
+            font=ctk.CTkFont(size=22, weight="bold"),
+            text_color=ACCENT,
+        ).pack()
+        status = ctk.CTkLabel(popup, text="Waiting for the phone…", text_color=MUTED)
+        status.pack(pady=8)
+        approve_button = ctk.CTkButton(
+            popup,
+            text="Approve this phone",
+            fg_color=ACCENT_DIM,
+            text_color=ACCENT,
+        )
+
+        def poll() -> None:
+            from vault_sync import approve_pairing, pairing_status
+
+            if not popup.winfo_exists():
+                return
+            try:
+                state = pairing_status(ticket["ticketId"], ticket["secret"])
+            except VaultSyncError as exc:
+                status.configure(text=str(exc))
+                return
+            claimed = state.get("claimed")
+            if claimed and not state.get("trusted"):
+                status.configure(
+                    text=(
+                        f"Phone fingerprint {claimed['fingerprint']}. "
+                        f"Approve only if the phone shows match code {ticket['matchCode']}."
+                    )
+                )
+
+                def approve() -> None:
+                    try:
+                        approve_pairing(email, ticket, claimed["deviceId"])
+                    except VaultSyncError as exc:
+                        status.configure(text=str(exc))
+                        return
+                    status.configure(text="Phone is trusted.")
+                    approve_button.pack_forget()
+
+                approve_button.configure(command=approve)
+                if not approve_button.winfo_ismapped():
+                    approve_button.pack(pady=8)
+                popup.after(1500, poll)
+                return
+            if state.get("trusted"):
+                status.configure(text="Phone is trusted.")
+                return
+            popup.after(1500, poll)
+
+        popup.after(800, poll)
+
+    def _remember_trust_email(self, email: str) -> None:
+        cleaned = email.strip().lower()
+        if cleaned:
+            self._account_email = cleaned
+
+    def _trust_email(self) -> str:
+        """Return the account email used to lock or close every device."""
+        current = self.store.data.billing_email.strip().lower()
+        if current:
+            self._account_email = current
+        return self._account_email
+
+    def _watch_trust(self) -> None:
+        """Poll for a lock or close started on another HAVELOCK app."""
+        if self._closing:
+            return
+        if not self._session_poll:
+            email = self._trust_email()
+            if email:
+                self._session_poll = True
+                threading.Thread(
+                    target=self._poll_trust, args=(email,), daemon=True
+                ).start()
+        self.after(2000, self._watch_trust)
+
+    def _poll_trust(self, email: str) -> None:
+        try:
+            state = fetch_session_command(email)
+        finally:
+            self._session_poll = False
+        if state and not self._closing:
+            self.after(0, lambda state=state: self._apply_remote_trust(state))
+
+    def _note_trust_revision(self, revision: int) -> None:
+        if self._session_revision is None or revision > self._session_revision:
+            self._session_revision = revision
+
+    def _broadcast_trust(self, email: str, action: str) -> None:
+        def work() -> None:
+            state = publish_session_command(email, action)
+            revision = int(state.get("revision") or 0) if state else 0
+            if revision and not self._closing:
+                self.after(0, lambda: self._note_trust_revision(revision))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_remote_trust(self, state: dict) -> None:
+        if self._closing:
+            return
+        revision = int(state.get("revision") or 0)
+        updated = float(state.get("updatedAt") or 0)
+        if self._session_revision is None:
+            self._session_revision = revision
+            if updated < self._trust_started:
+                return
+        elif revision <= self._session_revision:
+            return
+        else:
+            self._session_revision = revision
+        action = state.get("action")
+        if action == "close":
+            self._close_app(broadcast=False)
+        elif action == "lock" and self.store._master_password:
+            self._lock_vault(broadcast=False)
+
+    def _close_app(self, broadcast: bool = True) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        email = self._trust_email()
+        play_close()
+        clear_session()
+        if broadcast and email:
+            threading.Thread(
+                target=publish_session_command,
+                args=(email, "close"),
+                daemon=False,
+            ).start()
+        self.after(180, self.destroy)
+
+    def _lock_vault(self, broadcast: bool = True) -> None:
+        if self._closing:
+            return
+        email = self._trust_email()
+        unlocked = bool(self.store._master_password)
+        if not unlocked:
+            return
+        if broadcast and email:
+            self._broadcast_trust(email, "lock")
+        play_close()
+        clear_session()
+        self.selected_account_id = None
+        self.store = VaultStore()
+        self.status_var.set("")
+        self._show_unlock_screen()
+
+
+def main() -> None:
+    """Launch the HAVELOCK Vault desktop app."""
+    app = PasswordManagerApp()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

@@ -2,9 +2,11 @@
 
 Copyright (C) 2026 GYARNEY MEDIA LLC. The source is AGPL-3.0. See `LICENSE` and `COMMERCIAL.md`.
 
-HAVELOCK Vault is an open-source password manager. Encryption happens on the device: a random vault key protects the account list with AES-256-GCM, and Argon2id wraps that key with the master password and, separately, a recovery phrase. A self-hosted server stores ciphertext only. It never receives the master password, the recovery key, or plaintext credentials.
+HAVELOCK Vault is an open-source password manager. Encryption happens on the device: a random vault key protects the account list with AES-256-GCM, and Argon2id wraps that key with the master password and, separately, recovery codes. A self-hosted server stores ciphertext only. It never receives the master password, the recovery codes, or plaintext credentials.
 
-Passkeys are part of the same model. This device can create a platform WebAuthn credential to unlock the vault, and a saved item can hold a public passkey record. The private key stays on the authenticator. Filling a passkey into another website is not implemented yet.
+This project has not had an independent audit. See `SECURITY.md` and `audit/`.
+
+Passkeys created by Havelock store the private key inside the encrypted item. OS passkey fill still needs a native provider.
 
 The public source is licensed under the GNU Affero General Public License v3.0 (`LICENSE`). That license is strict copyleft, including when the software is offered over a network. The copyright holder can still sell HAVELOCK Vault Cloud subscriptions and can offer a separate commercial license. See `COMMERCIAL.md`.
 
@@ -20,7 +22,7 @@ The public source is licensed under the GNU Affero General Public License v3.0 (
 
 Copyright stays with GYARNEY MEDIA LLC. AGPL-3.0 covers the source. A Stripe subscription or a commercial license does not transfer that copyright. See `COMMERCIAL.md`.
 
-Self-host with `./up.sh` (`docker compose up --build -d`). The database file is stored in a volume. The image keeps the application code.
+Self-host with `./up.sh`. TLS is on by default at `https://127.0.0.1:8443`. See `docs/self-hosting.md`, `docs/migration.md`, and `docs/recovery.md`.
 
 ## Architecture
 

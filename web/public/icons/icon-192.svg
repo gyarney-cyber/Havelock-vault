@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192" role="img" aria-label="HAVELOCK Vault icon">
+  <rect width="192" height="192" rx="44" fill="#111113"/>
+  <path d="M56 86h80a12 12 0 0 1 12 12v42a12 12 0 0 1-12 12H56a12 12 0 0 1-12-12V98a12 12 0 0 1 12-12Z" fill="#fafafa"/>
+  <path d="M66 86V68a30 30 0 1 1 60 0v18h-16V68a14 14 0 1 0-28 0v18H66Z" fill="#f8fafc"/>
+  <circle cx="96" cy="119" r="10" fill="#7c6cf5"/>
+  <path d="M96 127v12" stroke="#7c6cf5" stroke-width="8" stroke-linecap="round"/>
+</svg>

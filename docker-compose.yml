@@ -1,0 +1,22 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8443:8443"
+    environment:
+      DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-self_hosted}
+      SELF_HOSTED: ${SELF_HOSTED:-true}
+      HAVELOCK_IN_DOCKER: "1"
+      HAVELOCK_DATA_DIR: /app/api/data
+      HAVELOCK_DATABASE: /app/api/data/havelock_sync.sqlite3
+      HAVELOCK_TLS: "true"
+      HAVELOCK_PUBLIC_URL: ${HAVELOCK_PUBLIC_URL:-https://127.0.0.1:8443}
+      HAVELOCK_TLS_HOSTS: ${HAVELOCK_TLS_HOSTS:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_PERSONAL_YEAR: ${STRIPE_PRICE_PERSONAL_YEAR:-}
+      STRIPE_PRICE_FAMILIES_YEAR: ${STRIPE_PRICE_FAMILIES_YEAR:-}
+      STRIPE_PRICE_TEAMS_MONTH: ${STRIPE_PRICE_TEAMS_MONTH:-}
+      STRIPE_PRICE_ENTERPRISE_MONTH: ${STRIPE_PRICE_ENTERPRISE_MONTH:-}
+    volumes:
+      - ./data:/app/api/data

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Havelock Vault phone</title>
+    <style>
+      body { margin: 0; background: #09090b; color: #fafafa; font: 16px/1.45 -apple-system, sans-serif; }
+      main { max-width: 28rem; margin: 0 auto; padding: 24px 18px 48px; }
+      h1 { font-size: 1.6rem; margin: 0 0 8px; }
+      p, label { color: #a1a1aa; }
+      textarea, input { width: 100%; box-sizing: border-box; margin: 8px 0 12px; padding: 10px; border: 0; border-radius: 10px; background: #18181b; color: #fafafa; }
+      button { border: 0; border-radius: 10px; padding: 10px 14px; background: #7c6cf5; color: white; margin: 4px 4px 4px 0; }
+      .card { border: 1px solid #27272a; border-radius: 16px; padding: 16px; margin-top: 16px; }
+      .item { display: block; width: 100%; text-align: left; background: #18181b; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Havelock Vault</h1>
+      <p>Unlock happens on this phone. The server stores ciphertext only.</p>
+
+      <section class="card" data-screen="pair">
+        <label>Pairing QR contents</label>
+        <textarea id="qr" rows="6" placeholder="Paste the JSON from the desktop QR code"></textarea>
+        <button id="pair" type="button">Request pairing</button>
+        <p id="pair-status">Pair this phone from the desktop first.</p>
+      </section>
+
+      <section class="card" data-screen="unlock" hidden>
+        <label>Server URL</label>
+        <input id="api" placeholder="https://127.0.0.1:8443" />
+        <label>Email</label>
+        <input id="email" autocomplete="username" />
+        <label>Master password</label>
+        <input id="master" type="password" autocomplete="current-password" />
+        <button id="unlock" type="button">Unlock</button>
+        <label>Recovery code</label>
+        <input id="recovery" />
+        <label>New master password</label>
+        <input id="new-master" type="password" />
+        <button id="recover" type="button">Reset with recovery code</button>
+        <p id="unlock-status"></p>
+      </section>
+
+      <section class="card" data-screen="vault" hidden>
+        <button id="new-item" type="button">New</button>
+        <button id="sync" type="button">Sync</button>
+        <button id="export" type="button">Export</button>
+        <button id="lock" type="button">Lock</button>
+        <div id="items"></div>
+        <p id="vault-status"></p>
+      </section>
+
+      <section class="card" data-screen="edit" hidden>
+        <label>Service</label><input id="service" />
+        <label>Username</label><input id="username" />
+        <label>Password</label><input id="password" />
+        <label>URL</label><input id="url" />
+        <label>Notes</label><input id="notes" />
+        <label>Item authenticator secret</label><input id="totp" />
+        <button id="save-item" type="button">Save</button>
+        <button id="delete-item" type="button">Delete</button>
+        <button id="copy-totp" type="button">About item codes</button>
+      </section>
+      <p id="status"></p>
+    </main>
+    <script type="module" src="./vault.js"></script>
+  </body>
+</html>

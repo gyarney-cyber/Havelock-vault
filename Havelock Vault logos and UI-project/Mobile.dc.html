@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phone app</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&amp;family=Inter:wght@400;600&amp;display=swap">
+<style>body{margin:0} input{background:#120D20;color:#F3F0FF} :root{color-scheme:dark} button{font:600 16px Inter,sans-serif;cursor:pointer;min-height:52px;border-radius:14px} h1{font:700 30px 'Space Grotesk',sans-serif;margin:0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding: 40px 20px 16px; background: #0F0B1A; color: #F3F0FF; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 14px">
+<svg width="40" height="40" viewBox="0 0 128 128" aria-hidden="true"><rect width="128" height="128" rx="28" fill="#2A1B52"></rect><rect x="24" y="32" width="52" height="52" rx="16" fill="none" stroke="#C4B5FD" stroke-width="10"></rect><rect x="52" y="48" width="52" height="52" rx="16" fill="none" stroke="#8B5CF6" stroke-width="10"></rect></svg>
+<h1>{{ heading }}</h1>
+<sc-if value="{{ isVault }}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{ pending }}" hint-placeholder-val="{{ true }}"><button onClick="{{ goApprove }}" style="border: 0; background: #C4B5FD; color: #1A1029">A new laptop wants in. Check it</button></sc-if>
+<div style="background: #231B38; border-radius: 14px; padding: 18px"><b>Home Wi-Fi</b><div style="font-size: 14px; color: #B9AFD6">Shared with Sam</div></div>
+<div style="background: #231B38; border-radius: 14px; padding: 18px"><b>Email</b><div style="font-size: 14px; color: #B9AFD6">Only you</div></div>
+<div style="background: #231B38; border-radius: 14px; padding: 18px"><b>Bank</b><div style="font-size: 14px; color: #B9AFD6">Only you</div></div>
+</sc-if>
+<sc-if value="{{ isApprove }}" hint-placeholder-val="{{ false }}">
+<div>Tap the number you see on the laptop.</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+<button onClick="{{ deny }}" style="height: 80px; border: 2px solid #A78BFA; background: #231B38; color: #F3F0FF; font-size: 26px">27</button>
+<button onClick="{{ allow }}" style="height: 80px; border: 2px solid #A78BFA; background: #231B38; color: #F3F0FF; font-size: 26px">64</button>
+<button onClick="{{ deny }}" style="height: 80px; border: 2px solid #A78BFA; background: #231B38; color: #F3F0FF; font-size: 26px">91</button>
+</div>
+<div style="font-size: 14px; color: #B9AFD6">In this sample, the laptop shows 64.</div>
+<button onClick="{{ deny }}" style="border: 0; background: #3B2A6B; color: #fff">This wasn't me</button>
+</sc-if>
+<sc-if value="{{ isPeople }}" hint-placeholder-val="{{ false }}">
+<div style="background: #231B38; border-radius: 14px; padding: 18px"><b>Sam</b><div style="font-size: 14px; color: #B9AFD6">Verified in person</div></div>
+<div style="background: #231B38; border-radius: 14px; padding: 18px"><b>Alex</b><div style="font-size: 14px; color: #B9AFD6">Not verified yet. Meet and scan codes.</div></div>
+<button style="border: 0; background: #7C3AED; color: #fff">Invite someone</button>
+</sc-if>
+<sc-if value="{{ isDevices }}" hint-placeholder-val="{{ false }}">
+<div style="background: #231B38; border-radius: 14px; padding: 18px"><b>This phone</b><div style="font-size: 14px; color: #B9AFD6">Approves new devices</div></div>
+<sc-if value="{{ hasLaptop }}" hint-placeholder-val="{{ true }}"><div style="background: #231B38; border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px"><b>Old tablet</b><button onClick="{{ removeDevice }}" style="border: 2px solid #FF9C94; background: #231B38; color: #FF9C94">Remove this device</button></div></sc-if>
+</sc-if>
+<div style="font-size: 15px; color: #C4B5FD">{{ note }}</div>
+<nav style="margin-top: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<button onClick="{{ goVault }}" style="border: 0; background: #231B38; color: #F3F0FF">Passwords</button>
+<button onClick="{{ goPeople }}" style="border: 0; background: #231B38; color: #F3F0FF">People</button>
+<button onClick="{{ goDevices }}" style="border: 0; background: #231B38; color: #F3F0FF">Devices</button>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { tab: 'vault', pending: true, tablet: true, note: '' };
+  renderVals() {
+    const { tab, pending, tablet, note } = this.state;
+    const go = (t) => () => this.setState({ tab: t, note: '' });
+    return {
+      heading: { vault: 'Passwords', approve: 'Is this you?', people: 'People', devices: 'My devices' }[tab],
+      isVault: tab === 'vault', isApprove: tab === 'approve', isPeople: tab === 'people', isDevices: tab === 'devices',
+      pending, note, hasLaptop: tablet,
+      goVault: go('vault'), goPeople: go('people'), goDevices: go('devices'), goApprove: go('approve'),
+      allow: () => this.setState({ tab: 'vault', pending: false, note: 'Laptop approved.' }),
+      deny: () => this.setState({ tab: 'vault', pending: false, note: 'Request blocked. Nothing was shared.' }),
+      removeDevice: () => this.setState({ tablet: false, note: 'Tablet removed. It can no longer sync.' })
+    };
+  }
+}
+</script>
+</body>
+</html>

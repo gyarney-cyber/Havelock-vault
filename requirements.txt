@@ -1,0 +1,11 @@
+customtkinter
+cryptography
+argon2-cffi
+platformdirs
+pydantic
+pyotp
+qrcode
+pillow==13.0.0
+pyobjc-framework-Cocoa
+pytest
+ruff

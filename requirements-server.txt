@@ -1,0 +1,6 @@
+cryptography
+argon2-cffi
+pydantic
+fastapi
+uvicorn
+stripe>=17.2.0

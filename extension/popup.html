@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>HAVELOCK Vault</title>
+    <style>
+      body { margin: 0; width: 340px; background: #09090b; color: #fafafa; font: 14px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; }
+      main { padding: 16px; }
+      h1 { margin: 0 0 8px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+      h1::before { content: ""; width: 22px; height: 22px; border-radius: 6px; background: url("./havelock-mark.png") center / cover no-repeat; }
+      p { color: #a1a1aa; }
+      label { display: block; margin: 10px 0; }
+      input, textarea { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; border: 0; border-radius: 8px; background: #18181b; color: #fafafa; }
+      button { margin-top: 8px; margin-right: 8px; border: 0; border-radius: 8px; padding: 8px 12px; background: #7c6cf5; color: white; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>HAVELOCK Vault</h1>
+      <p id="status">Checking the encrypted vault…</p>
+      <form id="pair">
+        <label>Desktop pairing QR<textarea name="ticket" rows="4" placeholder="Paste the JSON from Pair phone"></textarea></label>
+        <button type="submit">Pair this extension</button>
+        <button id="pair-status" type="button">Check approval</button>
+      </form>
+      <form id="unlock">
+        <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+        <label>Master password<input name="password" type="password" autocomplete="current-password" required /></label>
+        <label>Sync service<input name="apiBase" value="https://127.0.0.1:8443" /></label>
+        <button type="submit">Unlock</button>
+      </form>
+      <button id="fill" type="button" hidden>Fill this page</button>
+      <button id="lock" type="button" hidden>Lock</button>
+    </main>
+    <script type="module" src="/src/popup.ts"></script>
+  </body>
+</html>
