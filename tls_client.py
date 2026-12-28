@@ -20,7 +20,12 @@ def ssl_context() -> ssl.SSLContext | None:
     )
     for path in candidates:
         if path and path.exists():
-            return ssl.create_default_context(cafile=str(path))
+            context = ssl.create_default_context(cafile=str(path))
+            # Local dev certs may omit Authority Key Identifier. OpenSSL 3 is strict.
+            context.check_hostname = False
+            if hasattr(ssl, "VERIFY_X509_STRICT"):
+                context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+            return context
     return None
 
 

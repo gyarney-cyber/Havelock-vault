@@ -31,6 +31,30 @@ def setup_token_marker() -> Path:
     return desktop_config_dir() / "setup-token"
 
 
+def sync_email_marker() -> Path:
+    return desktop_config_dir() / "sync-email"
+
+
+def remember_sync_email(email: str) -> None:
+    cleaned = email.strip().lower()
+    if not cleaned:
+        raise ValueError("Sync email cannot be empty.")
+    marker = sync_email_marker()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(cleaned + "\n", encoding="utf-8")
+    marker.chmod(0o600)
+
+
+def load_sync_email() -> str:
+    marker = sync_email_marker()
+    if not marker.is_file():
+        return ""
+    try:
+        return marker.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return ""
+
+
 def remember_server_data_dir(path: Path) -> Path:
     """Remember the folder that holds server-secrets.json for the desktop .app."""
     directory = path.resolve()

@@ -3132,7 +3132,13 @@ class PasswordManagerApp(ctk.CTk):
         ).pack(anchor="w", pady=(8, 0))
 
     def _pair_email(self) -> str:
-        email = self.store.data.billing_email.strip().lower() or self._trust_email()
+        from server_setup import load_sync_email
+
+        email = (
+            self.store.data.billing_email.strip().lower()
+            or self._trust_email()
+            or load_sync_email()
+        )
         if email:
             return email
         popup = ctk.CTkInputDialog(
@@ -3430,6 +3436,12 @@ class PasswordManagerApp(ctk.CTk):
         cleaned = email.strip().lower()
         if cleaned:
             self._account_email = cleaned
+            try:
+                from server_setup import remember_sync_email
+
+                remember_sync_email(cleaned)
+            except ValueError:
+                pass
 
     def _trust_email(self) -> str:
         """Return the account email used to lock or close every device."""
