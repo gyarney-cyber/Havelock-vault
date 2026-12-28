@@ -67,16 +67,19 @@ from vault_store import VaultStore, VaultStoreError
 
 BG = "#0F0B1A"
 PANEL = "#150F24"
+DETAIL_PANEL = "#1A1429"
 FIELD = "#231B38"
 TRACK = "#3A2F57"
 ACCENT = "#7C3AED"
 ACCENT_DIM = "#3B2A6B"
 TEXT = "#F3F0FF"
 MUTED = "#B9AFD6"
+NAV_MUTED = "#C4B5FD"
 DANGER = "#fb7185"
 INK = "#FFFFFF"
 FIELD_BORDER = "#6D5C99"
 ACCENT_HOVER = "#A78BFA"
+INPUT_BG = "#120D20"
 BROWSER_APPS = {
     "safari",
     "google chrome",
@@ -93,6 +96,11 @@ BROWSER_APPS = {
 
 CLIPBOARD_CLEAR_MS = 30_000
 IDLE_LOCK_MS = 120_000
+MODERN_WINDOW_SIZE = (1180, 720)
+LOCK_WINDOW_SIZE = (1100, 860)
+NAV_WIDTH = 220
+CHROME_HEIGHT = 52
+DETAIL_MIN_WIDTH = 400
 
 IGNORED_APPS = {
     "havelock vault",
@@ -122,9 +130,7 @@ class PasswordManagerApp(ctk.CTk):
             pass
         self._install_mac_about()
         self.protocol("WM_DELETE_WINDOW", self._close_app)
-        self.geometry("1100x860")
         self.resizable(False, False)
-        self.minsize(1100, 860)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("dark-blue")
         self._icons: dict[str, ctk.CTkImage] = {}
@@ -198,47 +204,76 @@ class PasswordManagerApp(ctk.CTk):
             return
         self._shape_modern_shell()
 
+    def _apply_window_geometry(self) -> None:
+        width, height = LOCK_WINDOW_SIZE if self._use_lock_shell else MODERN_WINDOW_SIZE
+        self.geometry(f"{width}x{height}")
+        self.minsize(width, height)
+        self.maxsize(width, height)
+
     def _shape_modern_shell(self) -> None:
-        """Full dark window aligned with the iOS app chrome."""
+        """Full dark window aligned with the Home mockup."""
         self.configure(fg_color=BG)
-        chrome = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=0, height=76)
+        chrome = ctk.CTkFrame(
+            self, fg_color=PANEL, corner_radius=0, height=CHROME_HEIGHT
+        )
         chrome.pack(fill="x", side="top")
         chrome.pack_propagate(False)
         brand = ctk.CTkFrame(chrome, fg_color="transparent")
-        brand.pack(side="left", fill="y", padx=18, pady=12)
+        brand.pack(side="left", fill="y", padx=14, pady=8)
         ctk.CTkLabel(
             brand,
-            image=self._mark("brand", app_icon(64), (40, 40)),
+            image=self._mark("brand", app_icon(48), (32, 32)),
             text="",
-        ).pack(side="left", padx=(0, 12))
+        ).pack(side="left", padx=(0, 10))
         titles = ctk.CTkFrame(brand, fg_color="transparent")
         titles.pack(side="left")
         ctk.CTkLabel(
             titles,
             text="Havelock Vault",
-            font=ctk.CTkFont(size=20, weight="bold"),
+            font=ctk.CTkFont(size=17, weight="bold"),
             text_color=TEXT,
         ).pack(anchor="w")
         ctk.CTkLabel(
             titles,
-            text=f"Version {APP_VERSION}  ·  Unlock stays on this device",
-            font=ctk.CTkFont(size=12),
+            text=f"v{APP_VERSION}  ·  unlock on this device",
+            font=ctk.CTkFont(size=11),
             text_color=MUTED,
         ).pack(anchor="w")
+        actions = ctk.CTkFrame(chrome, fg_color="transparent")
+        actions.pack(side="right", padx=10, pady=8)
+        self._more_menu_btn = self._btn(
+            actions, "More", self._open_more_menu, width=68, height=30
+        )
+        self._more_menu_btn.pack(side="left", padx=3)
+        self._btn(
+            actions,
+            "Pair phone",
+            self._start_phone_pair,
+            width=88,
+            height=30,
+        ).pack(side="left", padx=3)
+        self._btn(
+            actions,
+            "Sync",
+            self._sync_shared_vault,
+            width=68,
+            height=30,
+        ).pack(side="left", padx=3)
         self._chrome_lock_btn = ctk.CTkButton(
-            chrome,
+            actions,
             text="Lock vault",
-            width=108,
-            height=32,
+            width=96,
+            height=30,
             command=self._lock_vault,
             fg_color=ACCENT_DIM,
             hover_color=ACCENT,
             text_color=ACCENT,
             state="disabled",
         )
-        self._chrome_lock_btn.pack(side="right", padx=18, pady=18)
+        self._chrome_lock_btn.pack(side="left", padx=3)
         self._page = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
         self._page.pack(fill="both", expand=True)
+        self._apply_window_geometry()
 
     def _set_chrome_lock_enabled(self, enabled: bool) -> None:
         button = self._chrome_lock_btn
@@ -292,6 +327,7 @@ class PasswordManagerApp(ctk.CTk):
         self._page.pack(fill="both", expand=True, padx=4, pady=(0, 6))
         self._bind_drag(self._lock_backdrop)
         self._host.lift()
+        self._apply_window_geometry()
 
     def _bind_drag(self, widget: tk.Misc) -> None:
         widget.bind("<ButtonPress-1>", self._begin_drag)
@@ -887,6 +923,114 @@ class PasswordManagerApp(ctk.CTk):
         """Keep the unlocked vault inside this process. The browser must unlock itself."""
         return
 
+    def _nav_item(
+        self,
+        parent: ctk.CTkFrame,
+        label: str,
+        command,
+        *,
+        active: bool = False,
+    ) -> ctk.CTkButton:
+        return ctk.CTkButton(
+            parent,
+            text=label,
+            command=command,
+            anchor="w",
+            height=44,
+            corner_radius=12,
+            fg_color=ACCENT if active else "transparent",
+            hover_color=ACCENT_DIM,
+            text_color=TEXT,
+        )
+
+    def _build_home_sidebar(self, *, active: str = "passwords") -> None:
+        nav = ctk.CTkFrame(self._page, fg_color=PANEL, corner_radius=0, width=NAV_WIDTH)
+        nav.grid(row=0, column=0, rowspan=2, sticky="nsew")
+        nav.grid_propagate(False)
+        inner = ctk.CTkFrame(nav, fg_color="transparent")
+        inner.pack(fill="both", expand=True, padx=12, pady=16)
+        brand = ctk.CTkFrame(inner, fg_color="transparent")
+        brand.pack(fill="x", pady=(0, 20))
+        ctk.CTkLabel(
+            brand,
+            image=self._mark("nav-brand", app_icon(48), (36, 36)),
+            text="",
+        ).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(
+            brand,
+            text="Havelock Vault",
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color=TEXT,
+        ).pack(side="left")
+        self._nav_item(
+            inner,
+            "Passwords",
+            self._show_main_screen,
+            active=active == "passwords",
+        ).pack(fill="x", pady=3)
+        self._nav_item(
+            inner,
+            "Family and team",
+            self._show_shares,
+            active=active == "shares",
+        ).pack(fill="x", pady=3)
+        self._nav_item(
+            inner,
+            "My devices",
+            self._show_devices,
+            active=active == "devices",
+        ).pack(fill="x", pady=3)
+        self._nav_item(
+            inner, "Help", self._show_about, active=active == "help"
+        ).pack(fill="x", pady=3)
+        footer = ctk.CTkFrame(inner, fg_color="transparent")
+        footer.pack(side="bottom", fill="x")
+        self._btn(footer, "Sync", self._sync_shared_vault, width=180, height=32).pack(
+            fill="x", pady=(0, 8)
+        )
+        ctk.CTkLabel(
+            footer,
+            text=self._sync_footer_text(),
+            font=ctk.CTkFont(size=13),
+            text_color=NAV_MUTED,
+            wraplength=NAV_WIDTH - 28,
+            justify="left",
+        ).pack(anchor="w")
+
+    def _sync_footer_text(self) -> str:
+        email = self.store.data.billing_email.strip().lower()
+        if email:
+            return "Backed up and up to date"
+        return "Pair a phone to back up"
+
+    def _modern_nav_host(self, active: str) -> ctk.CTkScrollableFrame:
+        """Sidebar plus a scrollable main column for non-vault screens."""
+        self._clear_root()
+        self._set_chrome_lock_enabled(True)
+        self._page.grid_columnconfigure(0, weight=0, minsize=NAV_WIDTH)
+        self._page.grid_columnconfigure(1, weight=1)
+        self._page.grid_rowconfigure(0, weight=1)
+        self._build_home_sidebar(active=active)
+        host = ctk.CTkScrollableFrame(self._page, fg_color=BG, corner_radius=0)
+        host.grid(row=0, column=1, sticky="nsew")
+        host.grid_columnconfigure(0, weight=1)
+        return host
+
+    def _modern_section_header(self, parent: ctk.CTkFrame, title: str, subtitle: str) -> None:
+        ctk.CTkLabel(
+            parent,
+            text=title,
+            font=ctk.CTkFont(size=26, weight="bold"),
+            text_color=TEXT,
+        ).pack(anchor="w", pady=(0, 4))
+        ctk.CTkLabel(
+            parent,
+            text=subtitle,
+            text_color=MUTED,
+            wraplength=720,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+
     def _open_more_menu(self) -> None:
         menu = tk.Menu(
             self,
@@ -926,13 +1070,17 @@ class PasswordManagerApp(ctk.CTk):
             self.after(400, self._sync_after_change)
         self._clear_root()
 
-        self._page.grid_columnconfigure(0, weight=1)
-        self._page.grid_columnconfigure(1, weight=1)
-        self._page.grid_rowconfigure(1, weight=1)
+        self.bind("<Command-f>", self._focus_search)
+        self.bind("<Command-n>", self._shortcut_new)
+        self.bind("<Command-l>", self._shortcut_lock)
+        self.bind("<Command-s>", self._shortcut_save)
 
-        header = ctk.CTkFrame(self._page, fg_color="transparent")
-        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(8, 4))
         if self._use_lock_shell:
+            self._page.grid_columnconfigure(0, weight=1)
+            self._page.grid_columnconfigure(1, weight=1)
+            self._page.grid_rowconfigure(1, weight=1)
+            header = ctk.CTkFrame(self._page, fg_color="transparent")
+            header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(8, 4))
             title = ctk.CTkLabel(
                 header,
                 text="HAVELOCK VAULT",
@@ -941,64 +1089,116 @@ class PasswordManagerApp(ctk.CTk):
             )
             title.pack(anchor="w", padx=4, pady=(0, 6))
             self._bind_drag(title)
-        actions = ctk.CTkFrame(header, fg_color="transparent")
-        actions.pack(fill="x")
-        for label, command, width in (
-            ("Sync", self._sync_shared_vault, 72),
-            ("Pair phone", self._start_phone_pair, 96),
-            ("Devices", self._show_devices, 82),
-            ("Shares", self._show_shares, 76),
-            ("About", self._show_about, 72),
-        ):
-            self._btn(actions, label, command, width=width, height=30).pack(
-                side="left", padx=3
+            actions = ctk.CTkFrame(header, fg_color="transparent")
+            actions.pack(fill="x")
+            for label, command, width in (
+                ("Sync", self._sync_shared_vault, 72),
+                ("Pair phone", self._start_phone_pair, 96),
+                ("Devices", self._show_devices, 82),
+                ("Shares", self._show_shares, 76),
+                ("About", self._show_about, 72),
+            ):
+                self._btn(actions, label, command, width=width, height=30).pack(
+                    side="left", padx=3
+                )
+            self._more_menu_btn = self._btn(
+                actions, "More", self._open_more_menu, width=72, height=30
             )
-        self._more_menu_btn = self._btn(
-            actions, "More", self._open_more_menu, width=72, height=30
-        )
-        self._more_menu_btn.pack(side="left", padx=3)
-        if self._use_lock_shell:
-            self._btn(
-                actions, "Lock", self._lock_vault, width=72, height=30
-            ).pack(side="right", padx=3)
-        summary = ctk.CTkLabel(
-            header,
-            text=self._security_summary(),
-            text_color=MUTED,
-            wraplength=860,
-            justify="left",
-        )
-        summary.pack(anchor="w", padx=4, pady=(6, 0))
-        if self._use_lock_shell:
+            self._more_menu_btn.pack(side="left", padx=3)
+            self._btn(actions, "Lock", self._lock_vault, width=72, height=30).pack(
+                side="right", padx=3
+            )
+            summary = ctk.CTkLabel(
+                header,
+                text=self._security_summary(),
+                text_color=MUTED,
+                wraplength=860,
+                justify="left",
+            )
+            summary.pack(anchor="w", padx=4, pady=(6, 0))
             self._bind_drag(summary)
+            list_parent = self._page
+            list_row, list_col = 1, 0
+            list_padx = (8, 4)
+            detail_col = 1
+        else:
+            self._page.grid_columnconfigure(0, weight=0, minsize=NAV_WIDTH)
+            self._page.grid_columnconfigure(1, weight=3)
+            self._page.grid_columnconfigure(2, weight=2, minsize=DETAIL_MIN_WIDTH)
+            self._page.grid_rowconfigure(0, weight=1)
+            self._build_home_sidebar()
+            main = ctk.CTkFrame(self._page, fg_color=BG, corner_radius=0)
+            main.grid(row=0, column=1, rowspan=2, sticky="nsew", padx=0, pady=0)
+            main.grid_columnconfigure(0, weight=1)
+            main.grid_rowconfigure(2, weight=1)
+            ctk.CTkLabel(
+                main,
+                text="Passwords",
+                font=ctk.CTkFont(size=26, weight="bold"),
+                text_color=TEXT,
+            ).grid(row=0, column=0, sticky="w", padx=20, pady=(16, 8))
+            self.search_entry = self._field(
+                main,
+                textvariable=self.search_var,
+                height=44,
+                placeholder_text="Search passwords  ·  ⌘F",
+                fg_color=INPUT_BG,
+            )
+            self.search_entry.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 8))
+            list_parent = main
+            list_row, list_col = 2, 0
+            list_padx = (16, 16)
+            add_row = ctk.CTkFrame(main, fg_color="transparent")
+            add_row.grid(row=3, column=0, sticky="ew", padx=20, pady=(6, 16))
+            self._btn(
+                add_row,
+                "Add a password",
+                self._shortcut_new,
+                role="primary",
+                height=44,
+            ).pack(fill="x")
+            aside = ctk.CTkFrame(self._page, fg_color=DETAIL_PANEL, corner_radius=0)
+            aside.grid(row=0, column=2, rowspan=2, sticky="nsew")
+            aside.grid_columnconfigure(0, weight=1)
+            aside.grid_rowconfigure(0, weight=1)
+            self.form_frame = ctk.CTkScrollableFrame(
+                aside, fg_color=DETAIL_PANEL, corner_radius=0
+            )
+            self.form_frame.grid(row=0, column=0, sticky="nsew", padx=16, pady=16)
+            self.form_frame.grid_columnconfigure(1, weight=1)
+            detail_col = None
 
         self.account_list = ctk.CTkScrollableFrame(
-            self._page,
-            label_text="Saved logins",
-            fg_color=PANEL,
+            list_parent,
+            fg_color=BG if not self._use_lock_shell else PANEL,
+            label_text="" if not self._use_lock_shell else "Saved logins",
             label_fg_color=BG,
             label_text_color=MUTED,
         )
-        self.account_list.grid(row=1, column=0, sticky="nsew", padx=(8, 4), pady=(0, 8))
+        if self._use_lock_shell:
+            self.account_list.grid(
+                row=list_row, column=list_col, sticky="nsew", padx=list_padx, pady=(0, 8)
+            )
+        else:
+            self.account_list.grid(
+                row=list_row, column=list_col, sticky="nsew", padx=list_padx, pady=(0, 8)
+            )
 
-        right = ctk.CTkFrame(self._page, fg_color="transparent")
-        right.grid(row=1, column=1, sticky="nsew", padx=(4, 8), pady=(0, 8))
-        right.grid_columnconfigure(0, weight=1)
-        right.grid_rowconfigure(1, weight=1)
-        self.search_entry = self._field(
-            right,
-            textvariable=self.search_var,
-            height=32,
-            placeholder_text="Search  ·  ⌘F",
-        )
-        self.search_entry.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        self.bind("<Command-f>", self._focus_search)
-        self.bind("<Command-n>", self._shortcut_new)
-        self.bind("<Command-l>", self._shortcut_lock)
-        self.bind("<Command-s>", self._shortcut_save)
-        self.form_frame = ctk.CTkFrame(right, fg_color="transparent")
-        self.form_frame.grid(row=1, column=0, sticky="nsew")
-        self.form_frame.grid_columnconfigure(1, weight=1)
+        if self._use_lock_shell:
+            right = ctk.CTkFrame(self._page, fg_color="transparent")
+            right.grid(row=1, column=detail_col, sticky="nsew", padx=(4, 8), pady=(0, 8))
+            right.grid_columnconfigure(0, weight=1)
+            right.grid_rowconfigure(1, weight=1)
+            self.search_entry = self._field(
+                right,
+                textvariable=self.search_var,
+                height=32,
+                placeholder_text="Search  ·  ⌘F",
+            )
+            self.search_entry.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+            self.form_frame = ctk.CTkFrame(right, fg_color="transparent")
+            self.form_frame.grid(row=1, column=0, sticky="nsew")
+            self.form_frame.grid_columnconfigure(1, weight=1)
 
         self._build_account_form()
         self._refresh_account_list()
@@ -1014,12 +1214,17 @@ class PasswordManagerApp(ctk.CTk):
         if self.form_frame is None:
             return
 
+        compact = not self._use_lock_shell
+        label_pad = (12, 4) if compact else (20, 8)
+        field_pad = (8, 4) if compact else (8, 8)
+        side_pad = (12, 4) if compact else (8, 20)
+
         ctk.CTkLabel(
             self.form_frame,
             textvariable=self.form_title_var,
-            font=ctk.CTkFont(size=22, weight="bold"),
+            font=ctk.CTkFont(size=20 if compact else 22, weight="bold"),
             text_color=TEXT,
-        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=8, pady=(4, 4))
+        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 4))
 
         self._add_labeled_entry("Application", self.service_var, row=1)
         self._add_labeled_entry("Username", self.username_var, row=2)
@@ -1029,11 +1234,13 @@ class PasswordManagerApp(ctk.CTk):
             row=6,
             column=0,
             sticky="w",
-            padx=20,
-            pady=8,
+            padx=label_pad[0],
+            pady=label_pad[1],
         )
         open_row = ctk.CTkFrame(self.form_frame, fg_color="transparent")
-        open_row.grid(row=6, column=1, columnspan=2, sticky="ew", padx=(8, 20), pady=8)
+        open_row.grid(
+            row=6, column=1, columnspan=2, sticky="ew", padx=side_pad, pady=field_pad[1]
+        )
         open_row.grid_columnconfigure(0, weight=1)
         self.open_menu = ctk.CTkOptionMenu(
             open_row,
@@ -1056,22 +1263,23 @@ class PasswordManagerApp(ctk.CTk):
             row=4,
             column=0,
             sticky="w",
-            padx=20,
-            pady=8,
+            padx=label_pad[0],
+            pady=label_pad[1],
         )
         self.password_entry = self._field(
             self.form_frame,
             textvariable=self.password_var,
             show="*",
+            height=36 if compact else 28,
         )
-        self.password_entry.grid(row=4, column=1, sticky="ew", padx=8, pady=8)
+        self.password_entry.grid(row=4, column=1, sticky="ew", padx=field_pad[0], pady=field_pad[1])
         self._show_button = self._btn(
             self.form_frame,
             "Show",
             self._toggle_password_visibility,
             width=72,
         )
-        self._show_button.grid(row=4, column=2, padx=(0, 20), pady=8)
+        self._show_button.grid(row=4, column=2, padx=(0, side_pad[1]), pady=field_pad[1])
 
         meter = ctk.CTkFrame(self.form_frame, fg_color="transparent")
         meter.grid(row=7, column=1, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
@@ -1121,7 +1329,7 @@ class PasswordManagerApp(ctk.CTk):
         )
         self.notes_text = ctk.CTkTextbox(
             self.form_frame,
-            height=48,
+            height=40 if compact else 48,
             fg_color=FIELD,
             border_color=FIELD_BORDER,
             text_color=TEXT,
@@ -1131,8 +1339,8 @@ class PasswordManagerApp(ctk.CTk):
             column=1,
             columnspan=2,
             sticky="nsew",
-            padx=(8, 20),
-            pady=8,
+            padx=side_pad,
+            pady=field_pad[1],
         )
 
         button_frame = ctk.CTkFrame(self.form_frame, fg_color="transparent")
@@ -1193,28 +1401,64 @@ class PasswordManagerApp(ctk.CTk):
             text_color=DANGER,
         ).grid(row=0, column=1, sticky="ew", padx=(8, 0))
 
+        status_row = 12
+        if compact:
+            ctk.CTkButton(
+                self.form_frame,
+                text="Share this password",
+                command=self._share_selected,
+                height=44,
+                fg_color=ACCENT_DIM,
+                hover_color=ACCENT,
+                text_color=INK,
+                corner_radius=12,
+            ).grid(
+                row=12,
+                column=0,
+                columnspan=3,
+                sticky="ew",
+                padx=8,
+                pady=(6, 4),
+            )
+            status_row = 13
+
         ctk.CTkLabel(
             self.form_frame,
             textvariable=self.status_var,
             wraplength=360,
             justify="left",
-        ).grid(row=12, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 8))
+        ).grid(
+            row=status_row,
+            column=0,
+            columnspan=3,
+            sticky="w",
+            padx=8,
+            pady=(0, 8),
+        )
 
     def _add_labeled_entry(self, label: str, variable: tk.StringVar, row: int) -> None:
+        compact = not self._use_lock_shell
+        label_pad = (12, 4) if compact else (20, 8)
+        side_pad = (12, 4) if compact else (8, 20)
+        field_pad = (8, 4) if compact else (8, 8)
         ctk.CTkLabel(self.form_frame, text=label, text_color=MUTED).grid(
             row=row,
             column=0,
             sticky="w",
-            padx=20,
-            pady=8,
+            padx=label_pad[0],
+            pady=label_pad[1],
         )
-        self._field(self.form_frame, textvariable=variable).grid(
+        self._field(
+            self.form_frame,
+            textvariable=variable,
+            height=36 if compact else 28,
+        ).grid(
             row=row,
             column=1,
             columnspan=2,
             sticky="ew",
-            padx=(8, 20),
-            pady=8,
+            padx=side_pad,
+            pady=field_pad[1],
         )
 
     def _focus_search(self, _event: object = None) -> str:
@@ -1290,53 +1534,73 @@ class PasswordManagerApp(ctk.CTk):
             ).pack(fill="x", padx=12, pady=12)
             return
 
+        modern_list = not self._use_lock_shell
         for account in accounts:
             selected = account.id == self.selected_account_id
             row = ctk.CTkFrame(
                 self.account_list,
-                fg_color=ACCENT_DIM if selected else FIELD,
-                border_width=1 if selected else 0,
-                border_color=ACCENT,
+                fg_color=FIELD,
+                corner_radius=12,
+                border_width=2 if selected else 0,
+                border_color=ACCENT_HOVER if selected else FIELD,
             )
             row.pack(fill="x", padx=8, pady=6)
             marks = ctk.CTkFrame(row, fg_color="transparent")
-            marks.pack(side="left", padx=(8, 4), pady=8)
+            marks.pack(side="left", padx=(8, 4), pady=10)
             ctk.CTkLabel(
                 marks,
                 image=self._account_mark(account.url, account.service, 36),
                 text="",
             ).pack(side="left")
-            seen_hosts = {host_for(account.url)}
-            for uri in account.uris:
-                host = host_for(uri)
-                if not host or host in seen_hosts:
-                    continue
-                seen_hosts.add(host)
-                if len(seen_hosts) > 4:
-                    break
-                ctk.CTkLabel(
-                    marks,
-                    image=self._account_mark(uri, account.service, 18),
-                    text="",
-                ).pack(side="left", padx=(3, 0))
-            name = ctk.CTkLabel(
-                row,
-                text=f"{account.service}\n{account.username}"
-                + ("\nReset due" if self._account_due(account) else ""),
+            if not modern_list:
+                seen_hosts = {host_for(account.url)}
+                for uri in account.uris:
+                    host = host_for(uri)
+                    if not host or host in seen_hosts:
+                        continue
+                    seen_hosts.add(host)
+                    if len(seen_hosts) > 4:
+                        break
+                    ctk.CTkLabel(
+                        marks,
+                        image=self._account_mark(uri, account.service, 18),
+                        text="",
+                    ).pack(side="left", padx=(3, 0))
+            text_col = ctk.CTkFrame(row, fg_color="transparent")
+            text_col.pack(side="left", fill="x", expand=True, padx=4, pady=10)
+            subtitle = account.username or "No username"
+            if self._account_due(account):
+                subtitle = f"{subtitle}  ·  Reset due"
+            ctk.CTkLabel(
+                text_col,
+                text=account.service or "Login",
                 anchor="w",
                 justify="left",
+                font=ctk.CTkFont(size=17, weight="bold"),
                 text_color=TEXT,
-                wraplength=220,
-            )
-            name.pack(side="left", fill="x", expand=True, padx=4, pady=6)
-            name.bind(
-                "<Button-1>",
-                lambda _event, account_id=account.id: self._select_account(account_id),
-            )
-            row.bind(
-                "<Button-1>",
-                lambda _event, account_id=account.id: self._select_account(account_id),
-            )
+            ).pack(anchor="w")
+            ctk.CTkLabel(
+                text_col,
+                text=subtitle,
+                anchor="w",
+                justify="left",
+                font=ctk.CTkFont(size=14),
+                text_color=MUTED,
+                wraplength=280,
+            ).pack(anchor="w", pady=(2, 0))
+
+            def bind_select(widget: tk.Misc, account_id: str = account.id) -> None:
+                widget.bind(
+                    "<Button-1>",
+                    lambda _event, aid=account_id: self._select_account(aid),
+                )
+
+            bind_select(row)
+            bind_select(text_col)
+            for child in text_col.winfo_children():
+                bind_select(child)
+            if modern_list:
+                continue
             open_button = ctk.CTkButton(
                 row,
                 text="Open",
@@ -1393,9 +1657,15 @@ class PasswordManagerApp(ctk.CTk):
             if path.exists()
             else "This document is missing."
         )
-        self._clear_root()
-        frame = ctk.CTkFrame(self._page, fg_color="transparent")
-        frame.pack(expand=True, fill="both", padx=16, pady=8)
+        if self._use_lock_shell:
+            self._clear_root()
+            parent = self._page
+            frame = ctk.CTkFrame(parent, fg_color="transparent")
+            frame.pack(expand=True, fill="both", padx=16, pady=8)
+        else:
+            parent = self._modern_nav_host("help")
+            frame = ctk.CTkFrame(parent, fg_color="transparent")
+            frame.pack(fill="both", expand=True, padx=20, pady=16)
         ctk.CTkLabel(
             frame,
             text=title,
@@ -1406,13 +1676,14 @@ class PasswordManagerApp(ctk.CTk):
         text.pack(fill="both", expand=True, pady=8)
         text.insert("1.0", body)
         text.configure(state="disabled")
-        ctk.CTkButton(
-            frame,
-            text="Back to About",
-            command=self._show_about,
-            fg_color=ACCENT_DIM,
-            text_color=ACCENT,
-        ).pack(anchor="w", pady=8)
+        if self._use_lock_shell:
+            ctk.CTkButton(
+                frame,
+                text="Back to About",
+                command=self._show_about,
+                fg_color=ACCENT_DIM,
+                text_color=ACCENT,
+            ).pack(anchor="w", pady=8)
 
     def _select_account(self, account_id: str) -> None:
         account = self.store.get(account_id)
@@ -1902,9 +2173,15 @@ class PasswordManagerApp(ctk.CTk):
         ).pack(pady=18)
 
     def _show_about(self) -> None:
-        self._clear_root()
-        frame = ctk.CTkFrame(self._page, fg_color="transparent")
-        frame.pack(expand=True, fill="both", padx=16, pady=8)
+        if self._use_lock_shell:
+            self._clear_root()
+            parent = self._page
+            frame = ctk.CTkFrame(parent, fg_color="transparent")
+            frame.pack(expand=True, fill="both", padx=16, pady=8)
+        else:
+            parent = self._modern_nav_host("help")
+            frame = ctk.CTkFrame(parent, fg_color="transparent")
+            frame.pack(fill="both", expand=True, padx=20, pady=16)
         ctk.CTkLabel(
             frame,
             text=f"About HAVELOCK Vault  ·  Version {APP_VERSION}",
@@ -2005,13 +2282,14 @@ class PasswordManagerApp(ctk.CTk):
             fg_color=FIELD,
             text_color=ACCENT,
         ).pack(side="left")
-        ctk.CTkButton(
-            frame,
-            text="Back to vault",
-            command=self._show_main_screen,
-            fg_color=ACCENT_DIM,
-            text_color=ACCENT,
-        ).pack(anchor="w", pady=16)
+        if self._use_lock_shell:
+            ctk.CTkButton(
+                frame,
+                text="Back to vault",
+                command=self._show_main_screen,
+                fg_color=ACCENT_DIM,
+                text_color=ACCENT,
+            ).pack(anchor="w", pady=16)
 
     def _show_upgrade_popup(self, focus: str | None = None) -> None:
         popup = ctk.CTkToplevel(self)
@@ -2533,13 +2811,29 @@ class PasswordManagerApp(ctk.CTk):
             rotate_owned_share,
         )
 
-        popup = ctk.CTkToplevel(self)
-        popup.title("Shared logins")
-        popup.geometry("560x560")
-        self._style_popup(popup, "Shares")
-        status = ctk.CTkLabel(popup, text="Loading shares…", text_color=MUTED)
+        dialog_parent = self
+        if self._use_lock_shell:
+            popup = ctk.CTkToplevel(self)
+            popup.title("Shared logins")
+            popup.geometry("560x560")
+            self._style_popup(popup, "Shares")
+            dialog_parent = popup
+            container = popup
+        else:
+            host = self._modern_nav_host("shares")
+            shell = ctk.CTkFrame(host, fg_color="transparent")
+            shell.pack(fill="both", expand=True, padx=20, pady=16)
+            self._modern_section_header(
+                shell,
+                "Family and team",
+                "Shared logins you own or joined. Select a login on Passwords and use Share this password to invite someone.",
+            )
+            container = ctk.CTkFrame(shell, fg_color="transparent")
+            container.pack(fill="both", expand=True)
+
+        status = ctk.CTkLabel(container, text="Loading shares…", text_color=MUTED)
         status.pack(padx=20, pady=(16, 8))
-        listing = ctk.CTkFrame(popup, fg_color="transparent")
+        listing = ctk.CTkFrame(container, fg_color="transparent")
         listing.pack(fill="both", expand=True, padx=16, pady=8)
 
         def refresh() -> None:
@@ -2560,7 +2854,7 @@ class PasswordManagerApp(ctk.CTk):
                 ).pack(pady=12)
                 return
             for share in shares:
-                row = ctk.CTkFrame(listing, fg_color=FIELD)
+                row = ctk.CTkFrame(listing, fg_color=FIELD, corner_radius=12)
                 row.pack(fill="x", pady=4)
                 note = " · rotate keys" if share.get("needsRotation") else ""
                 ctk.CTkLabel(
@@ -2616,7 +2910,7 @@ class PasswordManagerApp(ctk.CTk):
                 refresh()
 
             if members:
-                picker = ctk.CTkToplevel(popup)
+                picker = ctk.CTkToplevel(dialog_parent)
                 picker.title("Remove member")
                 picker.geometry("420x320")
                 self._style_popup(picker, "Members")
@@ -2678,20 +2972,36 @@ class PasswordManagerApp(ctk.CTk):
         from device_store import load_or_create_device
         from vault_sync import list_trusted_devices, revoke_trusted_device
 
-        popup = ctk.CTkToplevel(self)
-        popup.title("Trusted devices")
-        popup.geometry("520x520")
-        self._style_popup(popup, "Devices")
         local = load_or_create_device()
+        if self._use_lock_shell:
+            popup = ctk.CTkToplevel(self)
+            popup.title("Trusted devices")
+            popup.geometry("520x520")
+            self._style_popup(popup, "Devices")
+            container = popup
+        else:
+            host = self._modern_nav_host("devices")
+            shell = ctk.CTkFrame(host, fg_color="transparent")
+            shell.pack(fill="both", expand=True, padx=20, pady=16)
+            self._modern_section_header(
+                shell,
+                "My devices",
+                "Trusted phones and laptops that can unlock and sync this vault.",
+            )
+            container = ctk.CTkFrame(shell, fg_color="transparent")
+            container.pack(fill="both", expand=True)
+
         ctk.CTkLabel(
-            popup,
+            container,
             text=f"This desktop fingerprint: {local.get('fingerprint', '')}",
             text_color=ACCENT,
             wraplength=460,
         ).pack(padx=20, pady=(16, 8))
-        status = ctk.CTkLabel(popup, text="Loading trusted devices…", text_color=MUTED)
+        status = ctk.CTkLabel(
+            container, text="Loading trusted devices…", text_color=MUTED
+        )
         status.pack(padx=20, pady=(0, 8))
-        listing = ctk.CTkFrame(popup, fg_color="transparent")
+        listing = ctk.CTkFrame(container, fg_color="transparent")
         listing.pack(fill="both", expand=True, padx=16, pady=8)
 
         def refresh() -> None:
@@ -2704,7 +3014,7 @@ class PasswordManagerApp(ctk.CTk):
                 return
             status.configure(text=f"{len(devices)} trusted device(s).")
             for device in devices:
-                row = ctk.CTkFrame(listing, fg_color=FIELD)
+                row = ctk.CTkFrame(listing, fg_color=FIELD, corner_radius=12)
                 row.pack(fill="x", pady=4)
                 ctk.CTkLabel(
                     row,
@@ -2735,32 +3045,67 @@ class PasswordManagerApp(ctk.CTk):
                 return
             refresh()
 
-        ctk.CTkButton(
-            popup,
-            text="Pair a phone",
-            command=lambda: (popup.destroy(), self._start_phone_pair()),
-            fg_color=ACCENT_DIM,
-            text_color=ACCENT,
-        ).pack(pady=(0, 16))
+        if self._use_lock_shell:
+            ctk.CTkButton(
+                popup,
+                text="Pair a phone",
+                command=lambda: (popup.destroy(), self._start_phone_pair()),
+                fg_color=ACCENT_DIM,
+                text_color=ACCENT,
+                height=44,
+            ).pack(pady=(0, 16))
+        else:
+            pair_slot = ctk.CTkFrame(container, fg_color="transparent")
+            pair_slot.pack(fill="x", padx=8, pady=(0, 8))
+            self._embed_phone_pairing(pair_slot, on_trusted=refresh)
         refresh()
 
-    def _start_phone_pair(self) -> None:
-        """Show a short-lived QR so the phone app can request approval."""
+    def _embed_phone_pairing(
+        self,
+        parent: ctk.CTkFrame,
+        *,
+        on_trusted: callable | None = None,
+    ) -> None:
+        """Render a short-lived pairing QR and poll until the phone is trusted."""
         email = self._pair_email()
         if not email:
-            self.status_var.set("An email is required before pairing a phone.")
+            ctk.CTkLabel(
+                parent,
+                text="Set a sync email before pairing a phone.",
+                text_color=MUTED,
+            ).pack(anchor="w", padx=12, pady=8)
             return
         try:
             from vault_sync import start_pairing
 
             ticket = start_pairing(email)
         except VaultSyncError as exc:
-            self.status_var.set(str(exc))
+            ctk.CTkLabel(parent, text=str(exc), text_color=DANGER, wraplength=520).pack(
+                anchor="w", padx=12, pady=8
+            )
             return
-        popup = ctk.CTkToplevel(self)
-        popup.title("Pair a phone")
-        popup.geometry("520x680")
-        self._style_popup(popup, "Pair phone")
+
+        card = ctk.CTkFrame(parent, fg_color=FIELD, corner_radius=12)
+        card.pack(fill="x", padx=12, pady=4)
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(fill="x", padx=16, pady=16)
+
+        ctk.CTkLabel(
+            inner,
+            text="Pair a phone",
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color=TEXT,
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            inner,
+            text="Scan with Havelock Vault on your phone, then approve when the match code lines up.",
+            text_color=MUTED,
+            wraplength=520,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 12))
+
+        row = ctk.CTkFrame(inner, fg_color="transparent")
+        row.pack(fill="x")
         qr_payload = json.dumps(
             {
                 "api": ticket.get("api"),
@@ -2772,41 +3117,47 @@ class PasswordManagerApp(ctk.CTk):
                 "expiresAt": ticket["expiresAt"],
             }
         )
-        ctk.CTkLabel(
-            popup,
-            text="Scan this code with Havelock Vault on your phone.",
-            text_color=TEXT,
-        ).pack(padx=20, pady=(20, 8))
         qr_image = ctk.CTkImage(
             light_image=Image.open(io.BytesIO(qr_png(qr_payload))),
-            size=(220, 220),
+            size=(200, 200),
         )
-        popup.qr_image = qr_image
-        ctk.CTkLabel(popup, image=qr_image, text="").pack(pady=12)
+        card.qr_image = qr_image
+        ctk.CTkLabel(row, image=qr_image, text="").pack(side="left", padx=(0, 16))
+
+        meta = ctk.CTkFrame(row, fg_color="transparent")
+        meta.pack(side="left", fill="x", expand=True)
         ctk.CTkLabel(
-            popup,
+            meta,
+            text=f"Match code {ticket['matchCode']}",
+            font=ctk.CTkFont(size=28, weight="bold"),
+            text_color=ACCENT,
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            meta,
             text=f"Desktop fingerprint {ticket['approverFingerprint']}",
             text_color=MUTED,
-        ).pack()
-        ctk.CTkLabel(
-            popup,
-            text=f"Match code {ticket['matchCode']}",
-            font=ctk.CTkFont(size=22, weight="bold"),
-            text_color=ACCENT,
-        ).pack()
-        status = ctk.CTkLabel(popup, text="Waiting for the phone…", text_color=MUTED)
-        status.pack(pady=8)
+            wraplength=300,
+            justify="left",
+        ).pack(anchor="w", pady=(8, 0))
+        status = ctk.CTkLabel(meta, text="Waiting for the phone…", text_color=MUTED)
+        status.pack(anchor="w", pady=(12, 0))
         approve_button = ctk.CTkButton(
-            popup,
+            meta,
             text="Approve this phone",
             fg_color=ACCENT_DIM,
             text_color=ACCENT,
         )
 
+        def alive() -> bool:
+            try:
+                return card.winfo_exists()
+            except tk.TclError:
+                return False
+
         def poll() -> None:
             from vault_sync import approve_pairing, pairing_status
 
-            if not popup.winfo_exists():
+            if not alive():
                 return
             try:
                 state = pairing_status(ticket["ticketId"], ticket["secret"])
@@ -2830,18 +3181,51 @@ class PasswordManagerApp(ctk.CTk):
                         return
                     status.configure(text="Phone is trusted.")
                     approve_button.pack_forget()
+                    if on_trusted is not None:
+                        on_trusted()
 
                 approve_button.configure(command=approve)
                 if not approve_button.winfo_ismapped():
-                    approve_button.pack(pady=8)
-                popup.after(1500, poll)
+                    approve_button.pack(anchor="w", pady=(10, 0))
+                self.after(1500, poll)
                 return
             if state.get("trusted"):
                 status.configure(text="Phone is trusted.")
+                if on_trusted is not None:
+                    on_trusted()
                 return
-            popup.after(1500, poll)
+            self.after(1500, poll)
 
-        popup.after(800, poll)
+        refresh_row = ctk.CTkFrame(inner, fg_color="transparent")
+        refresh_row.pack(fill="x", pady=(12, 0))
+        ctk.CTkButton(
+            refresh_row,
+            text="New pairing code",
+            command=lambda: (card.destroy(), self._embed_phone_pairing(parent, on_trusted=on_trusted)),
+            fg_color=PANEL,
+            hover_color=ACCENT_DIM,
+            text_color=ACCENT,
+            height=36,
+        ).pack(anchor="w")
+
+        self.after(800, poll)
+
+    def _start_phone_pair(self) -> None:
+        """Show pairing UI in the modern Devices screen or a lock-shell popup."""
+        if not self._use_lock_shell:
+            self._show_devices()
+            return
+        email = self._pair_email()
+        if not email:
+            self.status_var.set("An email is required before pairing a phone.")
+            return
+        popup = ctk.CTkToplevel(self)
+        popup.title("Pair a phone")
+        popup.geometry("520x680")
+        self._style_popup(popup, "Pair phone")
+        body = ctk.CTkFrame(popup, fg_color="transparent")
+        body.pack(fill="both", expand=True)
+        self._embed_phone_pairing(body, on_trusted=popup.destroy)
 
     def _remember_trust_email(self, email: str) -> None:
         cleaned = email.strip().lower()
@@ -2869,8 +3253,11 @@ class PasswordManagerApp(ctk.CTk):
         self.after(2000, self._watch_trust)
 
     def _poll_trust(self, email: str) -> None:
+        state = None
         try:
             state = fetch_session_command(email)
+        except Exception:
+            state = None
         finally:
             self._session_poll = False
         if state and not self._closing:

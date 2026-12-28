@@ -11,6 +11,9 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("Havelock Vault")
                             .font(.largeTitle.bold())
+                        Text("Passwords")
+                            .font(.title2.bold())
+                            .foregroundStyle(Brand.accent)
                         Text("Unlock happens on this phone. The server stores ciphertext only.")
                             .foregroundStyle(.secondary)
                         switch model.screen {
@@ -89,14 +92,18 @@ struct ContentView: View {
                 Button {
                     model.edit(account)
                 } label: {
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(account.service.isEmpty ? "Login" : account.service)
-                        Text(account.username).foregroundStyle(.secondary)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Brand.text)
+                        Text(account.username.isEmpty ? "Only you" : account.username)
+                            .font(.subheadline)
+                            .foregroundStyle(Brand.muted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                    .background(Color(white: 0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .padding(18)
+                    .background(Brand.field)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
                 }
             }
         }
