@@ -2,7 +2,7 @@
 
 This document outlines the path from the HAVELOCK Vault desktop app to paid cloud sync.
 
-The repository license is AGPL-3.0. The copyright holder sells HAVELOCK Vault Plus and HAVELOCK Vault Family through Stripe Checkout and the Customer Portal. See `COMMERCIAL.md` and `api/billing.py`. Stripe Tax stays off until a registration is active.
+The repository uses the HAVELOCK Vault License. Household self-hosting is free. Official apps use the EULA. The copyright holder sells cloud subscriptions through Stripe Checkout and the Customer Portal. See `COMMERCIAL.md` and `api/billing.py`. Stripe Tax stays off until a registration is active.
 
 ## Subscription Strategy
 

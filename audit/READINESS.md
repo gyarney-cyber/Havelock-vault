@@ -21,19 +21,22 @@ Ready for audit does not mean audited.
 | README, self-host, migration, recovery guides | done | `README.md`, `docs/self-hosting.md`, `docs/migration.md`, `docs/recovery.md` |
 | Plain-language protection page | done | `docs/what-havelock-protects.md` |
 | Household test script | done | `docs/household-test-script.md`. The 10-household trial has not been run. |
-| Local test suites | done | 106 pytest tests and 20 web tests passed on 28 December 2026. |
+| Local test suites | done | 107 pytest tests and 20 web tests passed on 28 December 2026. |
+| Desktop parity with phone app | done | `vault_cache.py` offline envelope cache, live item TOTP, 30s clipboard clear, 2 minute autolock, EULA/LICENSE in About, Shares member picker in `app.py` |
 | Share key rotation after removal | done | `PUT /shares/{id}/rotate`, desktop Shares screen, `tests/test_share_crypto.py` |
 | Desktop device key storage | done | macOS Keychain via `device_store.py`, `tests/test_device_store.py` |
 | First-device bootstrap token | done | `api/main.py`, `tests/test_device_pairing.py` |
 | Pillow CVE mitigation | partly done | Pillow 13.1.0 is not released. Product code does not call ImageMath. `tests/test_pillow_scope.py` |
+| Native iPhone app | partly done | `ios/HavelockVault.xcodeproj` builds for the iOS 27 simulator with offline cache, TOTP, and an AutoFill extension. Passkey provider support is not included. |
+| Monetization license | done | `LICENSE`, `EULA.md`, `COMMERCIAL.md`. Household self-host stays free. Stores and competing hosting need a commercial license. |
 
 ## Release blockers
 
 1. Independent audit has not happened.
 2. Pillow `CVE-2026-137940` remains until Pillow 13.1.0 is published. The vulnerable ImageMath path is unused.
-3. Native phone apps and OS passkey/AutoFill providers are not built.
+3. The native iPhone app builds with a first AutoFill extension. Android and passkey providers are not built. AutoFill still needs a signed device test.
 4. Release signing is scripted in `scripts/sign_release.sh` but no release key is configured.
-5. Most source is not committed or pushed.
+5. Source is committed locally. It has not been pushed.
 6. The 10-household trial has not been run.
 
 Do not describe this project as audited or proven secure.

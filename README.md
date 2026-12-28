@@ -1,14 +1,14 @@
 # HAVELOCK Vault
 
-Copyright (C) 2026 GYARNEY MEDIA LLC. The source is AGPL-3.0. See `LICENSE` and `COMMERCIAL.md`.
+Copyright (C) 2026 GYARNEY MEDIA LLC. See `LICENSE`, `EULA.md`, and `COMMERCIAL.md`.
 
-HAVELOCK Vault is an open-source password manager. Encryption happens on the device: a random vault key protects the account list with AES-256-GCM, and Argon2id wraps that key with the master password and, separately, recovery codes. A self-hosted server stores ciphertext only. It never receives the master password, the recovery codes, or plaintext credentials.
+HAVELOCK Vault is a password manager. Encryption happens on the device: a random vault key protects the account list with AES-256-GCM, and Argon2id wraps that key with the master password and, separately, recovery codes. A self-hosted server stores ciphertext only. It never receives the master password, the recovery codes, or plaintext credentials.
 
 This project has not had an independent audit. See `SECURITY.md` and `audit/`.
 
 Passkeys created by Havelock store the private key inside the encrypted item. OS passkey fill still needs a native provider.
 
-The public source is licensed under the GNU Affero General Public License v3.0 (`LICENSE`). That license is strict copyleft, including when the software is offered over a network. The copyright holder can still sell HAVELOCK Vault Cloud subscriptions and can offer a separate commercial license. See `COMMERCIAL.md`.
+Household self-hosting is free under `LICENSE`. Official apps use `EULA.md`. Hosted service, store distribution, OEM, and white-label use need a commercial license. Stripe bills the paid cloud plans. See `COMMERCIAL.md`.
 
 ## Plans
 
@@ -20,7 +20,7 @@ The public source is licensed under the GNU Affero General Public License v3.0 (
 | Teams | $4.50 per user each month | Organizations, RBAC, audit log, CLI secrets. |
 | Enterprise | $8 per user each month | Teams plus SSO, SCIM hooks, and a commercial license. |
 
-Copyright stays with GYARNEY MEDIA LLC. AGPL-3.0 covers the source. A Stripe subscription or a commercial license does not transfer that copyright. See `COMMERCIAL.md`.
+Copyright stays with GYARNEY MEDIA LLC. A Stripe subscription or a commercial license does not transfer that copyright. See `COMMERCIAL.md`.
 
 Self-host with `./up.sh`. TLS is on by default at `https://127.0.0.1:8443`. See `docs/self-hosting.md`, `docs/migration.md`, and `docs/recovery.md`.
 
@@ -208,6 +208,8 @@ npm run dev
 - `web/`: PWA scaffold.
 - `examples/sample_session.py`: sample input and output.
 - `docs/`: security model, privacy draft, and packaging notes.
-- `LICENSE`: AGPL-3.0.
-- `COMMERCIAL.md`: how the copyright holder sells subscriptions and commercial licenses.
+- `LICENSE`: HAVELOCK Vault License.
+- `EULA.md`: official app license.
+- `COMMERCIAL.md`: subscriptions and commercial licenses.
+- `LICENSE-AGPL`: the earlier AGPL-3.0 text for copies already released under it.
 - `.gitignore`, `requirements.txt`, `api/requirements.txt`, `.env.example`.

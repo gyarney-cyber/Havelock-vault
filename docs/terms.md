@@ -18,7 +18,7 @@ Acceptable use
 Do not use HAVELOCK Vault to store credentials you are not allowed to use, or to break into an account.
 
 License
-The source code is licensed under the GNU Affero General Public License v3.0. That license does not replace these terms for HAVELOCK Vault Cloud. GYARNEY MEDIA LLC can offer a separate commercial license. See LICENSE and COMMERCIAL.md.
+Official apps use EULA.md. Household self-hosting uses LICENSE. HAVELOCK Vault Cloud uses these terms. Hosted, store, or OEM use needs a commercial license. See COMMERCIAL.md.
 
 Liability
 HAVELOCK Vault is provided as available. GYARNEY MEDIA LLC is not liable for a site rejecting a filled login, for a lost master password and recovery key, or for an unpaid subscription ending cloud upload.

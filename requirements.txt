@@ -1,5 +1,5 @@
 customtkinter
-cryptography
+cryptography>=47.0.0
 argon2-cffi
 platformdirs
 pydantic

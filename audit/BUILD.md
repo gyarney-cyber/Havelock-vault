@@ -17,3 +17,5 @@ Server: `./up.sh` then trust `data/tls/ca.crt`
 Test accounts: create your own local vault. Do not use production passwords.
 
 Extension: build `extension/` and load `extension/dist`.
+
+iOS: `./scripts/build_ios.sh` or open `ios/HavelockVault.xcodeproj`.

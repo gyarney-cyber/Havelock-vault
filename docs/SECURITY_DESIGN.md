@@ -299,15 +299,9 @@ I could not verify every OEM AutoFill quirk. Those need physical-device tests.
 
 ### 5.4 Licence and stores
 
-The project is AGPL-3.0. Apple App Store terms have a long-standing conflict with GPL/AGPL “no further restrictions” rules. Google Play has a similar structural tension even when Play does not block the upload.
+Official store builds ship under the HAVELOCK Vault License and EULA, not AGPL-3.0. Household self-hosting stays free. Competing hosted service, store redistribution, and OEM use need a commercial license.
 
-**This is a release blocker for store distribution until the copyright holder decides.** Options:
-
-1. Add an AGPL section 7 App Store / Play additional permission, and keep source available off-store.
-2. Distribute mobile builds outside the stores.
-3. Offer a separate commercial licence for store builds, which `COMMERCIAL.md` already contemplates.
-
-I am not a lawyer. This needs a licence decision before store submission.
+I am not a lawyer. Have counsel review `LICENSE`, `EULA.md`, and `COMMERCIAL.md` before store submission.
 
 Stripe remains for web/cloud payment. Store builds that sell digital unlocks would also need StoreKit and Play Billing. That is out of scope for this design’s build work, and no new licence checks will be added here.
 
@@ -567,7 +561,7 @@ Serious findings to fix before new features: unauthenticated vault API, loopback
 
 ## 15. Open questions for approval
 
-1. **Store licence.** AGPL-3.0 conflicts with App Store terms unless the copyright holder adds a section 7 permission or ships stores under a commercial licence. Which path should Phase 2 assume?
+1. **Store licence.** Official store builds now use the HAVELOCK Vault License and EULA. Counsel should still review those documents before submission.
 2. **macOS AutoFill.** Replacing Accessibility fill with the extension is enough for browsers. System-wide Mac AutoFill needs a signed native helper. Should that helper be in the first desktop release, or after the extension works?
 3. **Users with no smartphone.** Confirm that recovery codes plus optional security key or TOTP are acceptable for server access, with phone approval as the default when a phone exists.
 

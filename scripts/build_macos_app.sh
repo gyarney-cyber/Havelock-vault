@@ -33,8 +33,8 @@ PLIST="${APP}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.0" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 1.0.0" "$PLIST" 2>/dev/null || \
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 1.0.0" "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :NSHumanReadableCopyright string Open-source, zero-knowledge, self-hosted." "$PLIST" || \
-  /usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright Open-source, zero-knowledge, self-hosted." "$PLIST"
+/usr/libexec/PlistBuddy -c "Add :NSHumanReadableCopyright string Zero-knowledge, self-hosted." "$PLIST" || \
+  /usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright Zero-knowledge, self-hosted." "$PLIST"
 
 rm -rf "/Applications/HAVELOCK Vault.app" "${HOME}/Desktop/HAVELOCK Vault.app"
 cp -R "$APP" "/Applications/HAVELOCK Vault.app"

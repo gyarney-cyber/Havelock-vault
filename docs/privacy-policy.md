@@ -21,4 +21,4 @@ Your choices
 You can lock the vault, delete a login on the desktop app or in the browser, reset the master password with the recovery key, turn two-factor on or off, and choose a password reset interval. Downloads of an encrypted vault remain available after you cancel. Cancel or change a plan in the Stripe Customer Portal.
 
 Contact
-GYARNEY MEDIA LLC is the developer of HAVELOCK Vault, an open-source password management application. The product home is gethavelock.com. That address is not live yet.
+GYARNEY MEDIA LLC is the developer of HAVELOCK Vault, a password management application. The product home is gethavelock.com. That address is not live yet.

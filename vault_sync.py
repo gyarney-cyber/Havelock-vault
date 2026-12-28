@@ -33,7 +33,7 @@ def browser_session(store: VaultStore, master_password: str) -> dict:
     local_shared = desktop_to_shared(store.data)
     remote = None
     try:
-        remote = _pull(email)
+        remote, _offline = _pull(email)
     except VaultSyncError:
         remote = None
 
@@ -136,7 +136,7 @@ def sync_desktop_vault(store: VaultStore, email: str, master_password: str) -> s
     if not user_id:
         raise VaultSyncError("Enter the email this vault uses in the browser.")
 
-    remote = _pull(user_id)
+    remote, offline = _pull(user_id)
     local_shared = desktop_to_shared(store.data)
     if remote is None:
         envelope, _uvk = create_envelope(
@@ -149,7 +149,8 @@ def sync_desktop_vault(store: VaultStore, email: str, master_password: str) -> s
         store.data.billing_email = user_id
         store.save()
         _remember_revision(user_id, int(envelope.get("revision") or 1))
-        return f"Shared this vault with {user_id} in the hv1 format."
+        note = " Used the offline vault copy." if offline else ""
+        return f"Shared this vault with {user_id} in the hv1 format.{note}"
 
     try:
         reject_rollback(int(remote.get("revision") or 0), _last_seen_revision(user_id))
@@ -176,7 +177,11 @@ def sync_desktop_vault(store: VaultStore, email: str, master_password: str) -> s
         store.save()
         _remember_revision(user_id, int(remote.get("revision") or 0))
         count = len(store.data.accounts)
-        return f"This Mac already matches the shared vault ({count} login{'s' if count != 1 else ''})."
+        note = " Offline vault copy." if offline else ""
+        return (
+            f"This Mac already matches the shared vault ({count} login{'s' if count != 1 else ''})."
+            f"{note}"
+        )
 
     if not merged.get("totpSecret"):
         merged["totpSecret"] = local_shared.get("totpSecret") or ""
@@ -192,12 +197,17 @@ def sync_desktop_vault(store: VaultStore, email: str, master_password: str) -> s
         for account in store.data.accounts
         if account.service.endswith("(conflict)")
     ]
+    offline_note = " Sync used the offline vault copy." if offline else ""
     if conflicts:
         return (
             f"Synced {count} login{'s' if count != 1 else ''}. "
             f"{len(conflicts)} conflict{'s' if len(conflicts) != 1 else ''} kept both passwords."
+            f"{offline_note}"
         )
-    return f"Synced {count} login{'s' if count != 1 else ''} with the shared vault."
+    return (
+        f"Synced {count} login{'s' if count != 1 else ''} with the shared vault."
+        f"{offline_note}"
+    )
 
 
 def _setup_token() -> str:
@@ -322,7 +332,10 @@ def publish_session_command(email: str, action: str) -> dict | None:
     return body
 
 
-def _pull(email: str) -> dict | None:
+def _pull(email: str) -> tuple[dict | None, bool]:
+    """Return (envelope, used_offline_cache)."""
+    from vault_cache import load_envelope, save_envelope
+
     request = _signed(
         "GET",
         f"/vaults/{email}",
@@ -331,19 +344,27 @@ def _pull(email: str) -> dict | None:
     )
     try:
         with open_url(request, timeout=8) as response:
-            return json.loads(response.read().decode("utf-8"))
+            envelope = json.loads(response.read().decode("utf-8"))
+            if isinstance(envelope, dict):
+                save_envelope(email, envelope)
+            return envelope, False
     except HTTPError as exc:
         if exc.code == 404:
-            return None
+            return None, False
         detail = _error_detail(exc)
         raise VaultSyncError(detail) from exc
     except URLError as exc:
+        cached = load_envelope(email)
+        if cached is not None:
+            return cached, True
         raise VaultSyncError(
             "The sync service is not running on this computer."
         ) from exc
 
 
 def _push(email: str, envelope: dict) -> None:
+    from vault_cache import save_envelope
+
     payload = json.dumps(envelope).encode("utf-8")
     request = _signed(
         "PUT",
@@ -356,11 +377,13 @@ def _push(email: str, envelope: dict) -> None:
     try:
         with open_url(request, timeout=8) as response:
             response.read()
+        save_envelope(email, envelope)
     except HTTPError as exc:
         raise VaultSyncError(_error_detail(exc)) from exc
     except URLError as exc:
+        save_envelope(email, envelope)
         raise VaultSyncError(
-            "The sync service is not running on this computer."
+            "The sync service is offline. The merged vault was saved on this Mac for the next sync."
         ) from exc
 
 

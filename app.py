@@ -27,7 +27,7 @@ def _name_macos_menu() -> None:
     info["CFBundleDisplayName"] = "HAVELOCK Vault"
     info["CFBundleShortVersionString"] = "1.0.0"
     info["CFBundleVersion"] = "1.0.0"
-    info["NSHumanReadableCopyright"] = "Open-source, zero-knowledge, self-hosted."
+    info["NSHumanReadableCopyright"] = "Zero-knowledge, self-hosted."
 
 
 _name_macos_menu()
@@ -87,6 +87,9 @@ BROWSER_APPS = {
     "vivaldi",
     "dia",
 }
+
+CLIPBOARD_CLEAR_MS = 30_000
+IDLE_LOCK_MS = 120_000
 
 IGNORED_APPS = {
     "havelock vault",
@@ -151,6 +154,7 @@ class PasswordManagerApp(ctk.CTk):
         self.url_var = tk.StringVar()
         self.uris_var = tk.StringVar()
         self.item_totp_var = tk.StringVar()
+        self.item_totp_live_var = tk.StringVar()
         self.search_var = tk.StringVar()
         self.status_var = tk.StringVar()
         self.strength_var = tk.StringVar(value="Weak")
@@ -168,6 +172,11 @@ class PasswordManagerApp(ctk.CTk):
         self._prompted_apps: set[str] = set()
         self._capture_ready = False
         self._logo_fetches: set[str] = set()
+        self._clipboard_job: str | None = None
+        self._totp_job: str | None = None
+        self._idle_job: str | None = None
+        self._idle_bindings = False
+        self.item_totp_var.trace_add("write", lambda *_args: self._schedule_totp_tick())
         self._apply_window_icon()
 
         self._show_unlock_screen()
@@ -425,7 +434,89 @@ class PasswordManagerApp(ctk.CTk):
         for child in inner.winfo_children():
             child.destroy()
 
+    def _app_root(self) -> Path:
+        return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+
+    def _clipboard_sensitive(self, text: str, status: str) -> None:
+        """Copy text and clear the clipboard after 30 seconds if unchanged."""
+        if self._clipboard_job is not None:
+            try:
+                self.after_cancel(self._clipboard_job)
+            except (tk.TclError, ValueError):
+                pass
+            self._clipboard_job = None
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.status_var.set(status)
+        captured = text
+
+        def clear_clipboard() -> None:
+            self._clipboard_job = None
+            try:
+                if self.clipboard_get() == captured:
+                    self.clipboard_clear()
+            except tk.TclError:
+                pass
+
+        self._clipboard_job = self.after(CLIPBOARD_CLEAR_MS, clear_clipboard)
+
+    def _touch_activity(self, _event: object = None) -> None:
+        self._reset_idle_lock()
+
+    def _reset_idle_lock(self) -> None:
+        if self._idle_job is not None:
+            try:
+                self.after_cancel(self._idle_job)
+            except (tk.TclError, ValueError):
+                pass
+        if self.store._master_password and not self._closing:
+            self._idle_job = self.after(IDLE_LOCK_MS, self._lock_vault)
+
+    def _cancel_idle_lock(self) -> None:
+        if self._idle_job is not None:
+            try:
+                self.after_cancel(self._idle_job)
+            except (tk.TclError, ValueError):
+                pass
+            self._idle_job = None
+        if self._idle_bindings:
+            for sequence in ("<Key>", "<Button-1>", "<Motion>"):
+                try:
+                    self.unbind_all(sequence)
+                except tk.TclError:
+                    pass
+            self._idle_bindings = False
+
+    def _cancel_totp_tick(self) -> None:
+        if self._totp_job is not None:
+            try:
+                self.after_cancel(self._totp_job)
+            except (tk.TclError, ValueError):
+                pass
+            self._totp_job = None
+        self.item_totp_live_var.set("")
+
+    def _schedule_totp_tick(self) -> None:
+        if self._totp_job is not None:
+            try:
+                self.after_cancel(self._totp_job)
+            except (tk.TclError, ValueError):
+                pass
+            self._totp_job = None
+
+        def tick() -> None:
+            secret = self.item_totp_var.get().strip()
+            code = current_code(secret) if secret else ""
+            self.item_totp_live_var.set(code)
+            if self.form_frame is not None and self.form_frame.winfo_exists():
+                self._totp_job = self.after(1000, tick)
+
+        if self.form_frame is not None and self.form_frame.winfo_exists():
+            tick()
+
     def _show_unlock_screen(self) -> None:
+        self._cancel_idle_lock()
+        self._cancel_totp_tick()
         self._clear_root()
 
         frame = ctk.CTkFrame(self._page, fg_color=PANEL, border_width=0)
@@ -626,9 +717,10 @@ class PasswordManagerApp(ctk.CTk):
     def _copy_recovery_key(self) -> None:
         if not self.pending_recovery_key:
             return
-        self.clipboard_clear()
-        self.clipboard_append(self.pending_recovery_key)
-        self.status_var.set("Recovery codes copied to clipboard.")
+        self._clipboard_sensitive(
+            self.pending_recovery_key,
+            "Recovery codes copied. Clipboard clears in 30 seconds.",
+        )
 
     def _show_recovery_screen(self) -> None:
         self._clear_root()
@@ -801,6 +893,12 @@ class PasswordManagerApp(ctk.CTk):
         self._build_account_form()
         self._refresh_account_list()
         self._capture_ready = True
+        if not self._idle_bindings:
+            for sequence in ("<Key>", "<Button-1>", "<Motion>"):
+                self.bind_all(sequence, self._touch_activity)
+            self._idle_bindings = True
+        self._reset_idle_lock()
+        self._schedule_totp_tick()
 
     def _build_account_form(self) -> None:
         if self.form_frame is None:
@@ -888,13 +986,18 @@ class PasswordManagerApp(ctk.CTk):
         )
         self._totp_mark.pack(side="left", padx=(0, 8))
         ctk.CTkLabel(factor_label, text="Item 2FA", text_color=MUTED).pack(side="left")
-        self._field(self.form_frame, textvariable=self.item_totp_var, show="*").grid(
-            row=8,
-            column=1,
-            sticky="ew",
-            padx=8,
-            pady=8,
+        totp_row = ctk.CTkFrame(self.form_frame, fg_color="transparent")
+        totp_row.grid(row=8, column=1, sticky="ew", padx=8, pady=8)
+        totp_row.grid_columnconfigure(0, weight=1)
+        self._field(totp_row, textvariable=self.item_totp_var, show="*").grid(
+            row=0, column=0, sticky="ew"
         )
+        ctk.CTkLabel(
+            totp_row,
+            textvariable=self.item_totp_live_var,
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color=ACCENT,
+        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
         self._btn(self.form_frame, "Code", self._copy_item_code, width=72).grid(
             row=8, column=2, padx=(0, 20), pady=8
         )
@@ -1170,8 +1273,11 @@ class PasswordManagerApp(ctk.CTk):
         self.after(0, self._refresh_account_list)
 
     def _show_policy(self, title: str, filename: str) -> None:
-        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-        path = root / "docs" / filename
+        root = self._app_root()
+        path = next(
+            (candidate for candidate in (root / "docs" / filename, root / filename) if candidate.exists()),
+            root / "docs" / filename,
+        )
         body = (
             path.read_text(encoding="utf-8")
             if path.exists()
@@ -1213,6 +1319,7 @@ class PasswordManagerApp(ctk.CTk):
         self.url_var.set(account.url)
         self.uris_var.set(", ".join(account.uris))
         self.item_totp_var.set(account.totp_secret)
+        self._schedule_totp_tick()
         if getattr(self, "_totp_mark", None) is not None:
             self._totp_mark.configure(
                 image=self._account_mark(account.url, account.service, 28)
@@ -1310,6 +1417,7 @@ class PasswordManagerApp(ctk.CTk):
         self.url_var.set("")
         self.uris_var.set("")
         self.item_totp_var.set("")
+        self._cancel_totp_tick()
         if getattr(self, "_totp_mark", None) is not None:
             self._totp_mark.configure(image=self._account_mark("", "HAVELOCK", 28))
         self.notes_text.delete("1.0", "end")
@@ -1325,10 +1433,9 @@ class PasswordManagerApp(ctk.CTk):
             self.status_var.set("No password to copy.")
             return
 
-        self.clipboard_clear()
-        self.clipboard_append(password)
-        self.status_var.set(
-            "Password copied. Paste it, then lock HAVELOCK when you step away."
+        self._clipboard_sensitive(
+            password,
+            "Password copied. Clipboard clears in 30 seconds.",
         )
 
     def _copy_saved_password(self, account_id: str) -> None:
@@ -1336,9 +1443,10 @@ class PasswordManagerApp(ctk.CTk):
         if account is None:
             self.status_var.set("That login is no longer in the vault.")
             return
-        self.clipboard_clear()
-        self.clipboard_append(account.password)
-        self.status_var.set(f"Copied the password for {account.service}.")
+        self._clipboard_sensitive(
+            account.password,
+            f"Copied the password for {account.service}. Clipboard clears in 30 seconds.",
+        )
 
     def _toggle_password_visibility(self) -> None:
         if self.password_entry is None:
@@ -1374,9 +1482,7 @@ class PasswordManagerApp(ctk.CTk):
         if not code:
             self.status_var.set("Add an item authenticator secret first.")
             return
-        self.clipboard_clear()
-        self.clipboard_append(code)
-        self.status_var.set("Authenticator code copied.")
+        self._clipboard_sensitive(code, "Authenticator code copied. Clipboard clears in 30 seconds.")
 
     def _normalize_url(self, value: str) -> str:
         text = value.strip()
@@ -1416,12 +1522,17 @@ class PasswordManagerApp(ctk.CTk):
         if not url:
             self.status_var.set("Add a URL, then open it from My account.")
             return
-        self.clipboard_clear()
-        self.clipboard_append(self.password_var.get())
+        password = self.password_var.get()
+        if password:
+            self._clipboard_sensitive(
+                password,
+                "Opening that page. Clipboard clears in 30 seconds.",
+            )
         webbrowser.open(url)
-        self.status_var.set(
-            "Opening that page. Save the login so HAVELOCK Vault can fill it next time."
-        )
+        if not password:
+            self.status_var.set(
+                "Opening that page. Save the login so HAVELOCK Vault can fill it next time."
+            )
 
     def _open_from_list(self, account_id: str, widget) -> None:
         account = self.store.get(account_id)
@@ -1471,11 +1582,10 @@ class PasswordManagerApp(ctk.CTk):
             label = typed.label if typed is not None else "this page"
             opened = account.with_updates(last_opened=utc_now())
             self.store.add_or_update(opened)
-            self.clipboard_clear()
-            self.clipboard_append(opened.password)
             webbrowser.open(page)
-            self.status_var.set(
-                f"Opening {opened.service} · {label}. The password is on the clipboard. Use the browser extension to fill it."
+            self._clipboard_sensitive(
+                opened.password,
+                f"Opening {opened.service} · {label}. Clipboard clears in 30 seconds. Use the browser extension to fill it.",
             )
             self._refresh_account_list()
             return
@@ -1487,11 +1597,10 @@ class PasswordManagerApp(ctk.CTk):
             return
         opened = account.with_updates(last_opened=utc_now())
         self.store.add_or_update(opened)
-        self.clipboard_clear()
-        self.clipboard_append(opened.password)
         webbrowser.open(chosen.url)
-        self.status_var.set(
-            f"Opening {opened.service} · {chosen.label}. The password is on the clipboard. Use the browser extension to fill it."
+        self._clipboard_sensitive(
+            opened.password,
+            f"Opening {opened.service} · {chosen.label}. Clipboard clears in 30 seconds. Use the browser extension to fill it.",
         )
         self._refresh_account_list()
 
@@ -1666,7 +1775,7 @@ class PasswordManagerApp(ctk.CTk):
             text=(
                 f"{PRODUCT_SITE_NOTE}\n\n"
                 "Mac, Linux, and Windows. Download only from https://gethavelock.com.\n"
-                "Open-source, zero-knowledge, self-hosted."
+                "Zero-knowledge, self-hosted."
             ),
             wraplength=380,
             justify="left",
@@ -1771,6 +1880,20 @@ class PasswordManagerApp(ctk.CTk):
             command=lambda: self._show_policy("Terms and conditions", "terms.md"),
             fg_color=FIELD,
             text_color=ACCENT,
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            docs,
+            text="EULA",
+            command=lambda: self._show_policy("End user license", "EULA.md"),
+            fg_color=FIELD,
+            text_color=ACCENT,
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            docs,
+            text="Software license",
+            command=lambda: self._show_policy("HAVELOCK Vault license", "LICENSE"),
+            fg_color=FIELD,
+            text_color=ACCENT,
         ).pack(side="left")
         ctk.CTkButton(
             frame,
@@ -1803,7 +1926,7 @@ class PasswordManagerApp(ctk.CTk):
         ).pack(padx=24, pady=(24, 4))
         ctk.CTkLabel(
             popup,
-            text="HAVELOCK Vault is open source, zero-knowledge, and self-hosted. Stripe bills the paid plans.",
+            text="HAVELOCK Vault is zero-knowledge and self-hosted. Stripe bills the paid plans.",
             wraplength=500,
             text_color=MUTED,
         ).pack(padx=24, pady=(0, 12))
@@ -1977,11 +2100,10 @@ class PasswordManagerApp(ctk.CTk):
             except (ValidationError, ValueError, VaultStoreError) as exc:
                 self.status_var.set(f"Could not save login: {exc}")
                 return
-            self.clipboard_clear()
-            self.clipboard_append(password.get())
             verb = "Reset" if existing else "Saved"
-            self.status_var.set(
-                f"{verb} {account.service}. The password is on the clipboard."
+            self._clipboard_sensitive(
+                password.get(),
+                f"{verb} {account.service}. Clipboard clears in 30 seconds.",
             )
             self._refresh_account_list()
             self._close_companion(popup)
@@ -2364,23 +2486,46 @@ class PasswordManagerApp(ctk.CTk):
             if not members and not detail.get("needsRotation"):
                 status.configure(text="This share has no other members.")
                 return
-            if members:
-                member_email = members[0]["email"]
-                if messagebox.askyesno(
+
+            def remove_member(member_email: str) -> None:
+                if not messagebox.askyesno(
                     "Remove member",
                     f"Remove {member_email} from this share and rotate the keys?",
                 ):
-                    try:
-                        remove_share_member(email, share_id, member_email)
-                        rotate_owned_share(self.store, email, share_id)
-                    except VaultSyncError as exc:
-                        status.configure(text=str(exc))
-                        return
-                    self.status_var.set(
-                        f"Removed {member_email} and rotated the share keys."
-                    )
-                    refresh()
                     return
+                try:
+                    remove_share_member(email, share_id, member_email)
+                    rotate_owned_share(self.store, email, share_id)
+                except VaultSyncError as exc:
+                    status.configure(text=str(exc))
+                    return
+                picker.destroy()
+                self.status_var.set(
+                    f"Removed {member_email} and rotated the share keys."
+                )
+                refresh()
+
+            if members:
+                picker = ctk.CTkToplevel(popup)
+                picker.title("Remove member")
+                picker.geometry("420x320")
+                self._style_popup(picker, "Members")
+                ctk.CTkLabel(
+                    picker,
+                    text="Choose a member to remove. Keys rotate afterward.",
+                    text_color=MUTED,
+                    wraplength=360,
+                ).pack(padx=20, pady=(16, 8))
+                for member in members:
+                    member_email = str(member.get("email") or "")
+                    ctk.CTkButton(
+                        picker,
+                        text=member_email,
+                        command=lambda address=member_email: remove_member(address),
+                        fg_color=FIELD,
+                        text_color=TEXT,
+                    ).pack(fill="x", padx=20, pady=4)
+                return
             if detail.get("needsRotation") and messagebox.askyesno(
                 "Rotate keys",
                 "A member was removed. Rotate the share keys now?",

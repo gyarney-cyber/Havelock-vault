@@ -1,17 +1,41 @@
 # HAVELOCK Vault commercial terms
 
-The source in this repository is licensed under the GNU Affero General Public License v3.0 (see `LICENSE`). That license is strict copyleft, including for network use: if you modify HAVELOCK Vault and offer it as a service, you must offer the corresponding source to users of that service.
-
 Copyright (C) 2026 GYARNEY MEDIA LLC. All rights reserved.
 
-The copyright holder, GYARNEY MEDIA LLC, keeps the right to earn revenue from HAVELOCK Vault. AGPL already allows commercial use, sale, and support. In addition, the copyright holder may:
+HAVELOCK Vault is licensed to help the copyright holder sell official apps,
+cloud sync, and commercial deployments. See `LICENSE` and `EULA.md`.
 
-- Sell HAVELOCK Vault Cloud subscriptions (sync, family sharing entitlements, and future hosted features) through Stripe.
-- Offer a separate commercial license to customers who need terms other than the AGPL, including private hosting without the AGPL source-offer duty.
-- Operate the official HAVELOCK Vault service under the copyright holder’s own terms of service and privacy policy.
+This is not legal advice.
 
-A paid subscription is an entitlement to the official service. It is not a transfer of the copyright, and it does not relicense the AGPL source.
+## What stays free
 
-To request a commercial license, contact the copyright holder before you ship a closed or differently licensed build.
+- Official local vault use on your own devices
+- Household self-hosting under `LICENSE` section 3
+- Reading the source to evaluate security
 
-Third-party components (FastAPI, Cryptography, CustomTkinter, Stripe’s SDK, and others) remain under their own licenses.
+## What GYARNEY MEDIA LLC sells
+
+- HAVELOCK Vault Cloud subscriptions through Stripe: Personal, Families, Teams, and Enterprise
+- A commercial license for hosted service, OEM, white-label, store redistribution, or customer hosting
+- Support and private deployments under a written agreement
+
+A paid subscription is an entitlement to the official service. It is not a
+transfer of copyright.
+
+## Why this license
+
+AGPL-3.0 lets anyone run a competing hosted service and conflicts with typical
+app-store terms. The current license keeps household self-hosting free and
+requires a commercial license for competing hosting, stores, and OEM use.
+
+Copies already released under AGPL-3.0 remain under that license. See
+`LICENSE-AGPL`.
+
+## How to buy a commercial license
+
+Contact GYARNEY MEDIA LLC before you ship a hosted, store, or embedded build.
+Enterprise customers can ask for commercial terms with SSO and SCIM work.
+
+## Third-party components
+
+Dependencies keep their own licenses.

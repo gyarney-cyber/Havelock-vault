@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('docs', 'docs')]
+datas = [('docs', 'docs'), ('EULA.md', '.'), ('LICENSE', '.')]
 binaries = []
 hiddenimports = ['Foundation', 'pyotp', 'qrcode']
 tmp_ret = collect_all('customtkinter')

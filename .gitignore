@@ -34,3 +34,6 @@ dist/
 build/
 .idea/
 .vscode/
+ios/DerivedData/
+**/xcuserdata/
+*.xcuserstate

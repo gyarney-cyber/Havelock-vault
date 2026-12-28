@@ -284,7 +284,7 @@ def create_checkout_session(
             "cancel_url": public_cancel,
             "subscription_data": {
                 "trial_period_days": 14,
-                "description": "HAVELOCK Vault subscription. Open source, zero-knowledge, and self-hosted.",
+                "description": "HAVELOCK Vault subscription. Zero-knowledge and self-hosted.",
                 "metadata": {
                     "seller": "HAVELOCK Vault",
                     "product": "HAVELOCK Vault",
@@ -300,7 +300,7 @@ def create_checkout_session(
             },
             "custom_text": {
                 "submit": {
-                    "message": "HAVELOCK Vault is open source, zero-knowledge, and self-hosted.",
+                    "message": "HAVELOCK Vault is zero-knowledge and self-hosted.",
                 },
             },
             "integration_identifier": integration_identifier(),
