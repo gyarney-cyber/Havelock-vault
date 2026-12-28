@@ -28,6 +28,7 @@ PBX = r"""// !$*UTF8*$!
 		A10000000000000000000017 /* QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* QRScanner.swift */; };
 		A10000000000000000000018 /* VaultCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* VaultCache.swift */; };
 		A10000000000000000000019 /* TOTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* TOTP.swift */; };
+		A1000000000000000000001B /* Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* Brand.swift */; };
 		A10000000000000000000020 /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* CredentialProviderViewController.swift */; };
 		A10000000000000000000021 /* HV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* HV1.swift */; };
 		A10000000000000000000022 /* VaultCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* VaultCache.swift */; };
@@ -72,6 +73,7 @@ PBX = r"""// !$*UTF8*$!
 		A20000000000000000000017 /* QRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScanner.swift; sourceTree = "<group>"; };
 		A20000000000000000000018 /* VaultCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultCache.swift; sourceTree = "<group>"; };
 		A20000000000000000000019 /* TOTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TOTP.swift; sourceTree = "<group>"; };
+		A2000000000000000000001B /* Brand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Brand.swift; sourceTree = "<group>"; };
 		A2000000000000000000001A /* HavelockVault.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = HavelockVault.entitlements; sourceTree = "<group>"; };
 		A20000000000000000000020 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
 		A2000000000000000000002A /* AutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -136,6 +138,7 @@ PBX = r"""// !$*UTF8*$!
 				A20000000000000000000017 /* QRScanner.swift */,
 				A20000000000000000000018 /* VaultCache.swift */,
 				A20000000000000000000019 /* TOTP.swift */,
+				A2000000000000000000001B /* Brand.swift */,
 				A2000000000000000000001A /* HavelockVault.entitlements */,
 				A20000000000000000000008 /* Assets.xcassets */,
 				A20000000000000000000013 /* Info.plist */,
@@ -337,6 +340,7 @@ PBX = r"""// !$*UTF8*$!
 				A10000000000000000000017 /* QRScanner.swift in Sources */,
 				A10000000000000000000018 /* VaultCache.swift in Sources */,
 				A10000000000000000000019 /* TOTP.swift in Sources */,
+				A1000000000000000000001B /* Brand.swift in Sources */,
 				A10000000000000000000009 /* argon2.c in Sources */,
 				A1000000000000000000000A /* core.c in Sources */,
 				A1000000000000000000000B /* encoding.c in Sources */,

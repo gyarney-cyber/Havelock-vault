@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+bash "${ROOT}/scripts/sync_brand_assets.sh"
+
 PYTHON="${ROOT}/.venv/bin/python"
 if [[ ! -x "$PYTHON" ]]; then
   python3 -m venv .venv
@@ -12,19 +14,7 @@ if [[ ! -x "$PYTHON" ]]; then
 fi
 "$PYTHON" -m pip install "pyinstaller>=6.11"
 
-"$PYTHON" -m PyInstaller \
-  --noconfirm \
-  --windowed \
-  --name "HAVELOCK Vault" \
-  --icon "${ROOT}/assets/havelock-vault.icns" \
-  --osx-bundle-identifier com.gyarneymedia.havelockvault \
-  --collect-all customtkinter \
-  --collect-all PIL \
-  --hidden-import Foundation \
-  --hidden-import pyotp \
-  --hidden-import qrcode \
-  --add-data "docs:docs" \
-  app.py
+"$PYTHON" -m PyInstaller --noconfirm "${ROOT}/HAVELOCK Vault.spec"
 
 APP="${ROOT}/dist/HAVELOCK Vault.app"
 PLIST="${APP}/Contents/Info.plist"

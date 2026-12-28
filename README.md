@@ -98,6 +98,7 @@ HAVELOCK Vault runs on Mac, Linux, and Windows. From source, use the setup below
 The packaged app on a Mac, from this project:
 
 ```bash
+bash scripts/sync_brand_assets.sh   # copy icons from "Havelock Vault logos and UI-project"
 bash scripts/build_macos_app.sh
 ```
 

@@ -31,8 +31,8 @@ struct ContentView: View {
                         .font(.title.bold())
                 }
             }
-            .background(Color.black.ignoresSafeArea())
-            .foregroundStyle(.white)
+            .background(Brand.background.ignoresSafeArea())
+            .foregroundStyle(Brand.text)
             .sheet(isPresented: $model.showScanner) {
                 QRScanner { value in
                     model.applyScannedCode(value)
@@ -158,23 +158,23 @@ struct ContentView: View {
             .foregroundStyle(.white)
             .frame(minHeight: minHeight)
             .padding(8)
-            .background(Color(white: 0.12))
+            .background(Brand.field)
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
     private func darkField(_ title: String, text: Binding<String>) -> some View {
         TextField(title, text: text)
             .padding(12)
-            .background(Color(white: 0.12))
+            .background(Brand.field)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .foregroundStyle(.white)
+            .foregroundStyle(Brand.text)
     }
 
     private func darkSecure(_ title: String, text: Binding<String>) -> some View {
         SecureField(title, text: text)
             .padding(12)
-            .background(Color(white: 0.12))
+            .background(Brand.field)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .foregroundStyle(.white)
+            .foregroundStyle(Brand.text)
     }
 }

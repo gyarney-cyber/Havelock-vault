@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from pathlib import Path
 import re
@@ -64,16 +65,18 @@ from totp_service import current_code, qr_png
 from unlock_sound import play_close, play_key, play_open, play_unlock
 from vault_store import VaultStore, VaultStoreError
 
-BG = "#09090b"
-PANEL = "#111113"
-FIELD = "#18181b"
-TRACK = "#27272a"
-ACCENT = "#7c6cf5"
-ACCENT_DIM = "#221f33"
-TEXT = "#fafafa"
-MUTED = "#a1a1aa"
+BG = "#0F0B1A"
+PANEL = "#150F24"
+FIELD = "#231B38"
+TRACK = "#3A2F57"
+ACCENT = "#7C3AED"
+ACCENT_DIM = "#3B2A6B"
+TEXT = "#F3F0FF"
+MUTED = "#B9AFD6"
 DANGER = "#fb7185"
-INK = "#fafafa"
+INK = "#FFFFFF"
+FIELD_BORDER = "#6D5C99"
+ACCENT_HOVER = "#A78BFA"
 BROWSER_APPS = {
     "safari",
     "google chrome",
@@ -124,7 +127,12 @@ class PasswordManagerApp(ctk.CTk):
         self.minsize(1100, 860)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("dark-blue")
-        self._shape_as_lock()
+        self._icons: dict[str, ctk.CTkImage] = {}
+        self._drag_armed = False
+        self._use_lock_shell = False
+        self._chrome_lock_btn: ctk.CTkButton | None = None
+        self._more_menu_btn: ctk.CTkButton | None = None
+        self._configure_shell()
 
         self.store = VaultStore()
         self._account_email = ""
@@ -167,7 +175,6 @@ class PasswordManagerApp(ctk.CTk):
         self.search_var.trace_add("write", lambda *_args: self._refresh_account_list())
         for variable in (self.service_var, self.url_var, self.uris_var):
             variable.trace_add("write", lambda *_args: self._sync_open_menu())
-        self._icons: dict[str, ctk.CTkImage] = {}
         self._companion_popup: ctk.CTkToplevel | None = None
         self._prompted_apps: set[str] = set()
         self._capture_ready = False
@@ -183,7 +190,63 @@ class PasswordManagerApp(ctk.CTk):
         self.after(1500, self._watch_trust)
         self.after(2000, self._watch_frontmost)
 
-    def _shape_as_lock(self) -> None:
+    def _configure_shell(self) -> None:
+        """Default to the full-window UI. Set HAVELOCK_LOCK_SHELL=1 for the lock frame."""
+        if os.environ.get("HAVELOCK_LOCK_SHELL", "").strip() == "1":
+            self._use_lock_shell = True
+            self._shape_lock_shell()
+            return
+        self._shape_modern_shell()
+
+    def _shape_modern_shell(self) -> None:
+        """Full dark window aligned with the iOS app chrome."""
+        self.configure(fg_color=BG)
+        chrome = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=0, height=76)
+        chrome.pack(fill="x", side="top")
+        chrome.pack_propagate(False)
+        brand = ctk.CTkFrame(chrome, fg_color="transparent")
+        brand.pack(side="left", fill="y", padx=18, pady=12)
+        ctk.CTkLabel(
+            brand,
+            image=self._mark("brand", app_icon(64), (40, 40)),
+            text="",
+        ).pack(side="left", padx=(0, 12))
+        titles = ctk.CTkFrame(brand, fg_color="transparent")
+        titles.pack(side="left")
+        ctk.CTkLabel(
+            titles,
+            text="Havelock Vault",
+            font=ctk.CTkFont(size=20, weight="bold"),
+            text_color=TEXT,
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            titles,
+            text=f"Version {APP_VERSION}  ·  Unlock stays on this device",
+            font=ctk.CTkFont(size=12),
+            text_color=MUTED,
+        ).pack(anchor="w")
+        self._chrome_lock_btn = ctk.CTkButton(
+            chrome,
+            text="Lock vault",
+            width=108,
+            height=32,
+            command=self._lock_vault,
+            fg_color=ACCENT_DIM,
+            hover_color=ACCENT,
+            text_color=ACCENT,
+            state="disabled",
+        )
+        self._chrome_lock_btn.pack(side="right", padx=18, pady=18)
+        self._page = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
+        self._page.pack(fill="both", expand=True)
+
+    def _set_chrome_lock_enabled(self, enabled: bool) -> None:
+        button = self._chrome_lock_btn
+        if button is None or not button.winfo_exists():
+            return
+        button.configure(state="normal" if enabled else "disabled")
+
+    def _shape_lock_shell(self) -> None:
         """Float a small translucent lock. Drag the shackle to move it."""
         self.overrideredirect(True)
         try:
@@ -347,24 +410,33 @@ class PasswordManagerApp(ctk.CTk):
         return bar
 
     def _style_popup(self, popup: ctk.CTkToplevel, title: str = "HAVELOCK") -> None:
-        popup.overrideredirect(True)
         popup.configure(fg_color=PANEL)
-        try:
-            popup.attributes("-alpha", 0.94)
-            self.tk.call(
-                "tk::unsupported::MacWindowStyle", "style", popup._w, "plain", "none"
-            )
-        except tk.TclError:
-            pass
-        self._install_chrome(popup, title, popup.destroy)
-        self.update_idletasks()
-        popup.geometry(f"+{self.winfo_x() + 80}+{self.winfo_y() + 120}")
+        if self._use_lock_shell:
+            popup.overrideredirect(True)
+            try:
+                popup.attributes("-alpha", 0.94)
+                self.tk.call(
+                    "tk::unsupported::MacWindowStyle", "style", popup._w, "plain", "none"
+                )
+            except tk.TclError:
+                pass
+            self._install_chrome(popup, title, popup.destroy)
+            self.update_idletasks()
+            popup.geometry(f"+{self.winfo_x() + 80}+{self.winfo_y() + 120}")
+        else:
+            popup.title(title)
+            popup.geometry("640x520")
+            popup.transient(self)
+            try:
+                popup.attributes("-topmost", True)
+            except tk.TclError:
+                pass
 
     def _btn(self, parent, text: str, command, role: str = "secondary", **extra):
         styles = {
             "primary": {
                 "fg_color": ACCENT,
-                "hover_color": "#9b8cff",
+                "hover_color": ACCENT_HOVER,
                 "text_color": INK,
                 "corner_radius": 12,
             },
@@ -373,7 +445,7 @@ class PasswordManagerApp(ctk.CTk):
                 "hover_color": ACCENT_DIM,
                 "text_color": TEXT,
                 "border_width": 1,
-                "border_color": "#3f3f46",
+                "border_color": FIELD_BORDER,
                 "corner_radius": 12,
             },
             "danger": {
@@ -391,7 +463,7 @@ class PasswordManagerApp(ctk.CTk):
     def _field(self, parent, **extra) -> ctk.CTkEntry:
         options = {
             "fg_color": FIELD,
-            "border_color": "#3f3f46",
+            "border_color": FIELD_BORDER,
             "corner_radius": 12,
             "text_color": TEXT,
             "placeholder_text_color": MUTED,
@@ -517,34 +589,40 @@ class PasswordManagerApp(ctk.CTk):
     def _show_unlock_screen(self) -> None:
         self._cancel_idle_lock()
         self._cancel_totp_tick()
+        self._set_chrome_lock_enabled(False)
         self._clear_root()
 
-        frame = ctk.CTkFrame(self._page, fg_color=PANEL, border_width=0)
-        frame.pack(expand=True, fill="both", padx=8, pady=8)
+        frame = ctk.CTkFrame(
+            self._page,
+            fg_color=PANEL if self._use_lock_shell else BG,
+            border_width=0,
+        )
+        frame.pack(expand=True, fill="both", padx=24, pady=24)
 
-        title = "Unlock Vault" if self.store.exists else "Create Vault"
+        title = "Unlock" if self.store.exists else "Create vault"
         action = "Unlock" if self.store.exists else "Create"
 
+        if self._use_lock_shell:
+            ctk.CTkLabel(
+                frame,
+                image=self._mark("app", app_icon(128), (72, 72)),
+                text="",
+            ).pack(padx=48, pady=(28, 0))
         ctk.CTkLabel(
             frame,
-            image=self._mark("app", app_icon(128), (72, 72)),
-            text="",
-        ).pack(padx=48, pady=(28, 0))
-        ctk.CTkLabel(
-            frame,
-            text="HAVELOCK",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=ACCENT,
-        ).pack(padx=48, pady=(36, 0))
+            text="Havelock Vault",
+            font=ctk.CTkFont(size=30, weight="bold"),
+            text_color=TEXT,
+        ).pack(padx=48, pady=(28 if not self._use_lock_shell else 8, 4))
         ctk.CTkLabel(
             frame,
             text=title,
-            font=ctk.CTkFont(size=28, weight="bold"),
-            text_color=TEXT,
-        ).pack(padx=48, pady=(8, 8))
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color=ACCENT,
+        ).pack(padx=48, pady=(0, 8))
         ctk.CTkLabel(
             frame,
-            text="Master password stays on this device. Recovery codes reset it. Phone approval protects server access.",
+            text="Unlock happens on this Mac. The server stores ciphertext only.",
             text_color=MUTED,
             wraplength=480,
         ).pack(padx=8, pady=(0, 12))
@@ -567,7 +645,7 @@ class PasswordManagerApp(ctk.CTk):
             command=self._handle_unlock,
             width=180,
             fg_color=ACCENT,
-            hover_color="#9b8cff",
+            hover_color=ACCENT_HOVER,
             text_color=INK,
         ).pack(pady=(0, 16))
 
@@ -685,7 +763,7 @@ class PasswordManagerApp(ctk.CTk):
             variable=self.recovery_saved_var,
             text_color=TEXT,
             fg_color=ACCENT,
-            hover_color="#9b8cff",
+            hover_color=ACCENT_HOVER,
             border_color=ACCENT,
             command=self._toggle_recovery_continue,
         ).pack(anchor="w", pady=(0, 12))
@@ -694,7 +772,7 @@ class PasswordManagerApp(ctk.CTk):
             text="Open vault",
             command=self._continue_after_recovery,
             fg_color=ACCENT,
-            hover_color="#9b8cff",
+            hover_color=ACCENT_HOVER,
             text_color=INK,
             state="disabled",
         )
@@ -809,9 +887,40 @@ class PasswordManagerApp(ctk.CTk):
         """Keep the unlocked vault inside this process. The browser must unlock itself."""
         return
 
+    def _open_more_menu(self) -> None:
+        menu = tk.Menu(
+            self,
+            tearoff=0,
+            bg=PANEL,
+            fg=TEXT,
+            activebackground=ACCENT_DIM,
+            activeforeground=TEXT,
+            borderwidth=0,
+        )
+        for label, command in (
+            ("New login", self._open_signup_popup),
+            ("Share selected", self._share_selected),
+            ("Passkey", self._create_passkey),
+            ("Export", self._export_vault),
+            ("Import", self._import_vault),
+            ("Restore backup", self._restore_vault_export),
+            ("Recovery", self._show_recovery_screen),
+            ("Pricing", self._show_upgrade_popup),
+        ):
+            menu.add_command(label=label, command=command)
+        try:
+            widget = self._more_menu_btn
+            menu.tk_popup(
+                widget.winfo_rootx(),
+                widget.winfo_rooty() + widget.winfo_height(),
+            )
+        finally:
+            menu.grab_release()
+
     def _show_main_screen(self) -> None:
         play_open()
         self._share_with_web()
+        self._set_chrome_lock_enabled(True)
         if not self._auto_sync:
             self._auto_sync = True
             self.after(400, self._sync_after_change)
@@ -822,38 +931,36 @@ class PasswordManagerApp(ctk.CTk):
         self._page.grid_rowconfigure(1, weight=1)
 
         header = ctk.CTkFrame(self._page, fg_color="transparent")
-        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(4, 4))
-        header.grid_columnconfigure(0, weight=1)
-        title = ctk.CTkLabel(
-            header,
-            text="HAVELOCK VAULT",
-            font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=ACCENT,
-        )
-        title.grid(row=0, column=0, sticky="w", padx=8)
-        self._bind_drag(header)
-        self._bind_drag(title)
-        actions = ctk.CTkFrame(header, fg_color="transparent")
-        actions.grid(row=1, column=0, columnspan=2, sticky="w", padx=4, pady=(6, 0))
-        for label, command, width in (
-            ("About HAVELOCK Vault", self._show_about, 168),
-            ("Sync", self._sync_shared_vault, 70),
-            ("Pricing", self._show_upgrade_popup, 78),
-            ("New", self._open_signup_popup, 78),
-            ("Recovery", self._show_recovery_screen, 78),
-            ("Export", self._export_vault, 70),
-            ("Import", self._import_vault, 70),
-            ("Restore", self._restore_vault_export, 74),
-            ("Share", self._share_selected, 70),
-            ("Shares", self._show_shares, 74),
-            ("Passkey", self._create_passkey, 74),
-            ("Devices", self._show_devices, 78),
-            ("Pair phone", self._start_phone_pair, 88),
-            ("Lock", self._lock_vault, 78),
-        ):
-            self._btn(actions, label, command, width=width, height=26).pack(
-                side="left", padx=2
+        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(8, 4))
+        if self._use_lock_shell:
+            title = ctk.CTkLabel(
+                header,
+                text="HAVELOCK VAULT",
+                font=ctk.CTkFont(size=16, weight="bold"),
+                text_color=ACCENT,
             )
+            title.pack(anchor="w", padx=4, pady=(0, 6))
+            self._bind_drag(title)
+        actions = ctk.CTkFrame(header, fg_color="transparent")
+        actions.pack(fill="x")
+        for label, command, width in (
+            ("Sync", self._sync_shared_vault, 72),
+            ("Pair phone", self._start_phone_pair, 96),
+            ("Devices", self._show_devices, 82),
+            ("Shares", self._show_shares, 76),
+            ("About", self._show_about, 72),
+        ):
+            self._btn(actions, label, command, width=width, height=30).pack(
+                side="left", padx=3
+            )
+        self._more_menu_btn = self._btn(
+            actions, "More", self._open_more_menu, width=72, height=30
+        )
+        self._more_menu_btn.pack(side="left", padx=3)
+        if self._use_lock_shell:
+            self._btn(
+                actions, "Lock", self._lock_vault, width=72, height=30
+            ).pack(side="right", padx=3)
         summary = ctk.CTkLabel(
             header,
             text=self._security_summary(),
@@ -861,13 +968,16 @@ class PasswordManagerApp(ctk.CTk):
             wraplength=860,
             justify="left",
         )
-        summary.grid(row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 0))
-        self._bind_drag(summary)
+        summary.pack(anchor="w", padx=4, pady=(6, 0))
+        if self._use_lock_shell:
+            self._bind_drag(summary)
 
         self.account_list = ctk.CTkScrollableFrame(
             self._page,
-            label_text="Saved passwords",
+            label_text="Saved logins",
             fg_color=PANEL,
+            label_fg_color=BG,
+            label_text_color=MUTED,
         )
         self.account_list.grid(row=1, column=0, sticky="nsew", padx=(8, 4), pady=(0, 8))
 
@@ -1013,7 +1123,7 @@ class PasswordManagerApp(ctk.CTk):
             self.form_frame,
             height=48,
             fg_color=FIELD,
-            border_color="#2a3328",
+            border_color=FIELD_BORDER,
             text_color=TEXT,
         )
         self.notes_text.grid(
@@ -1052,7 +1162,7 @@ class PasswordManagerApp(ctk.CTk):
             text="Save",
             command=self._save_account,
             fg_color=ACCENT,
-            hover_color="#9b8cff",
+            hover_color=ACCENT_HOVER,
             text_color=INK,
         ).grid(row=0, column=2, sticky="ew", padx=(8, 0))
 
@@ -1184,7 +1294,7 @@ class PasswordManagerApp(ctk.CTk):
             selected = account.id == self.selected_account_id
             row = ctk.CTkFrame(
                 self.account_list,
-                fg_color="#221f33" if selected else FIELD,
+                fg_color=ACCENT_DIM if selected else FIELD,
                 border_width=1 if selected else 0,
                 border_color=ACCENT,
             )
@@ -1245,7 +1355,7 @@ class PasswordManagerApp(ctk.CTk):
                 text="Copy",
                 width=64,
                 fg_color=ACCENT_DIM,
-                hover_color="#9b8cff",
+                hover_color=ACCENT_HOVER,
                 text_color=ACCENT,
                 command=lambda account_id=account.id: self._copy_saved_password(
                     account_id
@@ -1785,8 +1895,8 @@ class PasswordManagerApp(ctk.CTk):
             popup,
             text="Close",
             width=120,
-            fg_color="#221f33",
-            hover_color="#9b8cff",
+            fg_color=ACCENT_DIM,
+            hover_color=ACCENT_HOVER,
             text_color="#7c6cf5",
             command=popup.destroy,
         ).pack(pady=18)
@@ -1816,7 +1926,7 @@ class PasswordManagerApp(ctk.CTk):
                 "Teams: $4.50 per user each month. "
                 "Enterprise: $8 per user each month.\n\n"
                 "Download the desktop app for Mac, Linux, or Windows only from https://gethavelock.com. "
-                "Drag the HAVELOCK VAULT title on the lock to move this window.\n\n"
+                "Use Lock vault in the header when you step away.\n\n"
                 "Data on this computer: application name, username, password, URL, related pages, notes, and site logos. "
                 "Each logo is that site's own icon. Passwords stay encrypted. "
                 "Cloud sync, if you subscribe, uploads only the encrypted vault plus the billing email."
@@ -2013,7 +2123,7 @@ class PasswordManagerApp(ctk.CTk):
                         subscribe(code, interval, per_seat)
                     ),
                     fg_color=ACCENT_DIM,
-                    hover_color="#9b8cff",
+                    hover_color=ACCENT_HOVER,
                     text_color=ACCENT,
                 ).pack(anchor="w", padx=14, pady=(0, 12))
 

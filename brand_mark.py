@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
-ASSETS = Path(__file__).resolve().parent / "assets"
+from brand_assets import ASSETS, ICON_KIT, MASTER_ICNS, MASTER_PNG
 INK = (9, 9, 11, 255)
 VIOLET = (124, 108, 245, 255)
 TILE = (17, 17, 19, 255)
@@ -17,8 +18,22 @@ def _downscale(image: Image.Image, width: int, height: int) -> Image.Image:
     return image.resize((width, height), Image.Resampling.LANCZOS)
 
 
+def _master_icon() -> Image.Image | None:
+    if MASTER_PNG.is_file():
+        with Image.open(MASTER_PNG) as source:
+            return source.convert("RGBA")
+    kit_icon = ICON_KIT / "ios" / "AppIcon-1024.png"
+    if kit_icon.is_file():
+        with Image.open(kit_icon) as source:
+            return source.convert("RGBA")
+    return None
+
+
 def app_icon(size: int = 256) -> Image.Image:
-    """Return a purple lock on a dark rounded square, drawn above final size."""
+    """Return the branded mark, or draw a fallback lock tile."""
+    master = _master_icon()
+    if master is not None:
+        return master.resize((size, size), Image.Resampling.LANCZOS)
     scale = 4
     canvas = size * scale
     image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
@@ -86,9 +101,21 @@ def monogram(letter: str, size: int = 64) -> Image.Image:
 def write_icon_files() -> Path:
     """Write the PNG and the macOS icon set used by the Dock and the .app."""
     ASSETS.mkdir(parents=True, exist_ok=True)
-    path = ASSETS / "havelock-vault.png"
-    master = app_icon(1024)
-    master.save(path, format="PNG")
+    kit_icns = ICON_KIT / "macos" / "HavelockVault.icns"
+    if kit_icns.is_file():
+        shutil.copyfile(kit_icns, MASTER_ICNS)
+    master = _master_icon()
+    if master is None:
+        master = app_icon(1024)
+        master.save(MASTER_PNG, format="PNG")
+    elif MASTER_PNG.is_file():
+        with Image.open(MASTER_PNG) as saved:
+            master = saved.convert("RGBA")
+    else:
+        master.save(MASTER_PNG, format="PNG")
+    if master.size != (1024, 1024):
+        master = master.resize((1024, 1024), Image.Resampling.LANCZOS)
+    path = MASTER_PNG
     iconset = ASSETS / "HavelockVault.iconset"
     iconset.mkdir(parents=True, exist_ok=True)
     for stale in iconset.glob("*.png"):

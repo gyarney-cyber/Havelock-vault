@@ -19,6 +19,11 @@ Anything left out is listed below.
 - `Home.dc.html` — 2. Passwords and sharing
 - `Mobile.dc.html` — 3. Phone app
 
+### Icon kit (`havelock-vault-icons/`)
+
+Run `bash scripts/sync_brand_assets.sh` from the password-manager repo to copy these
+icons into desktop assets, iOS, web PWA, and the browser extension.
+
 ### Other files
 
 - `canvas.json` — the canvas: its pages, where each artboard sits, its notes and shapes

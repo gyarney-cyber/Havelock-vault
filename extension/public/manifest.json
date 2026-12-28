@@ -2,8 +2,23 @@
   "manifest_version": 3,
   "name": "HAVELOCK Vault",
   "version": "0.2.0",
-  "description": "Open-source, zero-knowledge fill for a self-hosted HAVELOCK vault.",
-  "action": { "default_popup": "popup.html", "default_title": "HAVELOCK Vault" },
+  "description": "Zero-knowledge fill for a self-hosted HAVELOCK vault.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "HAVELOCK Vault",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
   "background": { "service_worker": "background.js", "type": "module" },
   "permissions": ["storage", "alarms", "scripting", "activeTab", "tabs"],
   "host_permissions": [

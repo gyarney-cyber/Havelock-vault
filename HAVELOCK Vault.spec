@@ -1,5 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+
 from PyInstaller.utils.hooks import collect_all
+
+PROJECT_DIR = os.path.dirname(os.path.abspath(SPEC))
+APP_ICON = os.path.join(PROJECT_DIR, "assets", "havelock-vault.icns")
 
 datas = [('docs', 'docs'), ('EULA.md', '.'), ('LICENSE', '.')]
 binaries = []
@@ -41,7 +46,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['/Users/godfredyarney/Documents/GENAI-ENGINEERING/python-development/python-password-manager/assets/havelock-vault.icns'],
+    icon=[APP_ICON],
 )
 coll = COLLECT(
     exe,
@@ -55,6 +60,6 @@ coll = COLLECT(
 app = BUNDLE(
     coll,
     name='HAVELOCK Vault.app',
-    icon='/Users/godfredyarney/Documents/GENAI-ENGINEERING/python-development/python-password-manager/assets/havelock-vault.icns',
+    icon=APP_ICON,
     bundle_identifier='com.gyarneymedia.havelockvault',
 )
