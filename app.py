@@ -68,6 +68,16 @@ from totp_service import (
     qr_png,
     secret_from_input,
 )
+from ui_theme import (
+    CORNER_CONTROL,
+    CORNER_PANEL,
+    OUTER_BG,
+    SHELL_INSET,
+    WINDOW_ALPHA,
+    body_font,
+    display_font,
+    label_font,
+)
 from unlock_sound import play_close, play_key, play_open, play_unlock
 from vault_store import VaultStore, VaultStoreError
 
@@ -144,6 +154,8 @@ class PasswordManagerApp(ctk.CTk):
         self._use_lock_shell = False
         self._chrome_lock_btn: ctk.CTkButton | None = None
         self._more_menu_btn: ctk.CTkButton | None = None
+        self._sync_footer_label: ctk.CTkLabel | None = None
+        self._last_sync_summary = ""
         self._configure_shell()
 
         self.store = VaultStore()
@@ -216,19 +228,44 @@ class PasswordManagerApp(ctk.CTk):
         self.minsize(width, height)
         self.maxsize(width, height)
 
+    def _apply_modern_window_effects(self) -> None:
+        if sys.platform != "darwin":
+            try:
+                self.attributes("-alpha", WINDOW_ALPHA)
+            except tk.TclError:
+                pass
+            return
+        try:
+            self.attributes("-alpha", WINDOW_ALPHA)
+            self.tk.call(
+                "tk::unsupported::MacWindowStyle",
+                "style",
+                self._w,
+                "document",
+                "closeBox collapseBox resizable",
+            )
+        except tk.TclError:
+            pass
+
     def _shape_modern_shell(self) -> None:
         """Full dark window aligned with the Home mockup."""
-        self.configure(fg_color=BG)
+        self.configure(fg_color=OUTER_BG)
+        self._apply_modern_window_effects()
         chrome = ctk.CTkFrame(
-            self, fg_color=PANEL, corner_radius=0, height=CHROME_HEIGHT
+            self,
+            fg_color=PANEL,
+            corner_radius=CORNER_PANEL,
+            height=CHROME_HEIGHT,
+            border_width=1,
+            border_color=FIELD_BORDER,
         )
-        chrome.pack(fill="x", side="top")
+        chrome.pack(fill="x", side="top", padx=SHELL_INSET, pady=(SHELL_INSET, 6))
         chrome.pack_propagate(False)
         brand = ctk.CTkFrame(chrome, fg_color="transparent")
         brand.pack(side="left", fill="y", padx=14, pady=8)
         ctk.CTkLabel(
             brand,
-            image=self._mark("brand", app_icon(48), (32, 32)),
+            image=self._brand_mark("chrome-brand", (36, 36)),
             text="",
         ).pack(side="left", padx=(0, 10))
         titles = ctk.CTkFrame(brand, fg_color="transparent")
@@ -236,13 +273,13 @@ class PasswordManagerApp(ctk.CTk):
         ctk.CTkLabel(
             titles,
             text="Havelock Vault",
-            font=ctk.CTkFont(size=17, weight="bold"),
+            font=display_font(18),
             text_color=TEXT,
         ).pack(anchor="w")
         ctk.CTkLabel(
             titles,
             text=f"v{APP_VERSION}  ·  unlock on this device",
-            font=ctk.CTkFont(size=11),
+            font=label_font(11),
             text_color=MUTED,
         ).pack(anchor="w")
         actions = ctk.CTkFrame(chrome, fg_color="transparent")
@@ -277,7 +314,20 @@ class PasswordManagerApp(ctk.CTk):
             state="disabled",
         )
         self._chrome_lock_btn.pack(side="left", padx=3)
-        self._page = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
+        shell = ctk.CTkFrame(self, fg_color="transparent")
+        shell.pack(
+            fill="both",
+            expand=True,
+            padx=SHELL_INSET,
+            pady=(0, SHELL_INSET),
+        )
+        self._page = ctk.CTkFrame(
+            shell,
+            fg_color=BG,
+            corner_radius=CORNER_PANEL,
+            border_width=1,
+            border_color=FIELD_BORDER,
+        )
         self._page.pack(fill="both", expand=True)
         self._apply_window_geometry()
 
@@ -470,6 +520,7 @@ class PasswordManagerApp(ctk.CTk):
             popup.geometry("640x520")
             popup.transient(self)
             try:
+                popup.attributes("-alpha", WINDOW_ALPHA)
                 popup.attributes("-topmost", True)
             except tk.TclError:
                 pass
@@ -480,7 +531,8 @@ class PasswordManagerApp(ctk.CTk):
                 "fg_color": ACCENT,
                 "hover_color": ACCENT_HOVER,
                 "text_color": INK,
-                "corner_radius": 12,
+                "corner_radius": CORNER_CONTROL,
+                "font": body_font(14, weight="bold"),
             },
             "secondary": {
                 "fg_color": FIELD,
@@ -488,7 +540,8 @@ class PasswordManagerApp(ctk.CTk):
                 "text_color": TEXT,
                 "border_width": 1,
                 "border_color": FIELD_BORDER,
-                "corner_radius": 12,
+                "corner_radius": CORNER_CONTROL,
+                "font": body_font(14),
             },
             "danger": {
                 "fg_color": "transparent",
@@ -506,9 +559,10 @@ class PasswordManagerApp(ctk.CTk):
         options = {
             "fg_color": FIELD,
             "border_color": FIELD_BORDER,
-            "corner_radius": 12,
+            "corner_radius": CORNER_CONTROL,
             "text_color": TEXT,
             "placeholder_text_color": MUTED,
+            "font": body_font(14),
         }
         options.update(extra)
         return ctk.CTkEntry(parent, **options)
@@ -530,10 +584,16 @@ class PasswordManagerApp(ctk.CTk):
         ).pack(padx=28)
 
     def _apply_window_icon(self) -> None:
-        icon = app_icon(128)
+        self._icons.clear()
+        icon = app_icon(256)
         self._window_icon = ImageTk.PhotoImage(icon)
         self.iconphoto(True, self._window_icon)
         write_icon_files()
+
+    def _brand_mark(self, key: str, size: tuple[int, int]) -> ctk.CTkImage:
+        pixel = max(size) * 3
+        self._icons.pop(key, None)
+        return self._mark(key, app_icon(pixel), size)
 
     def _mark(self, key: str, image, size: tuple[int, int]) -> ctk.CTkImage:
         cached = self._icons.get(key)
@@ -647,24 +707,31 @@ class PasswordManagerApp(ctk.CTk):
         if self._use_lock_shell:
             ctk.CTkLabel(
                 frame,
-                image=self._mark("app", app_icon(128), (72, 72)),
+                image=self._brand_mark("unlock", (72, 72)),
                 text="",
             ).pack(padx=48, pady=(28, 0))
+        else:
+            ctk.CTkLabel(
+                frame,
+                image=self._brand_mark("unlock-modern", (64, 64)),
+                text="",
+            ).pack(padx=48, pady=(20, 8))
         ctk.CTkLabel(
             frame,
             text="Havelock Vault",
-            font=ctk.CTkFont(size=30, weight="bold"),
+            font=display_font(30),
             text_color=TEXT,
-        ).pack(padx=48, pady=(28 if not self._use_lock_shell else 8, 4))
+        ).pack(padx=48, pady=(12 if not self._use_lock_shell else 8, 4))
         ctk.CTkLabel(
             frame,
             text=title,
-            font=ctk.CTkFont(size=18, weight="bold"),
+            font=body_font(18, weight="bold"),
             text_color=ACCENT,
         ).pack(padx=48, pady=(0, 8))
         ctk.CTkLabel(
             frame,
             text="Unlock happens on this Mac. The server stores ciphertext only.",
+            font=body_font(14),
             text_color=MUTED,
             wraplength=480,
         ).pack(padx=8, pady=(0, 12))
@@ -923,6 +990,8 @@ class PasswordManagerApp(ctk.CTk):
     def _open_unlocked_vault(self) -> None:
         """Open the vault on this Mac. Unlock 2FA is phone approval, not a vault TOTP."""
         self.store.data.totp_secret = ""
+        self._align_sync_email_from_prefs()
+        self._last_sync_summary = ""
         self._show_main_screen()
 
     def _share_with_web(self) -> None:
@@ -943,8 +1012,9 @@ class PasswordManagerApp(ctk.CTk):
             command=command,
             anchor="w",
             height=44,
-            corner_radius=12,
+            corner_radius=CORNER_CONTROL,
             fg_color=ACCENT if active else "transparent",
+            font=body_font(14, weight="bold" if active else "normal"),
             hover_color=ACCENT_DIM,
             text_color=TEXT,
         )
@@ -959,13 +1029,13 @@ class PasswordManagerApp(ctk.CTk):
         brand.pack(fill="x", pady=(0, 20))
         ctk.CTkLabel(
             brand,
-            image=self._mark("nav-brand", app_icon(48), (36, 36)),
+            image=self._brand_mark("nav-brand", (36, 36)),
             text="",
         ).pack(side="left", padx=(0, 10))
         ctk.CTkLabel(
             brand,
             text="Havelock Vault",
-            font=ctk.CTkFont(size=18, weight="bold"),
+            font=display_font(18),
             text_color=TEXT,
         ).pack(side="left")
         self._nav_item(
@@ -994,20 +1064,55 @@ class PasswordManagerApp(ctk.CTk):
         self._btn(footer, "Sync", self._sync_shared_vault, width=180, height=32).pack(
             fill="x", pady=(0, 8)
         )
-        ctk.CTkLabel(
+        self._sync_footer_label = ctk.CTkLabel(
             footer,
             text=self._sync_footer_text(),
-            font=ctk.CTkFont(size=13),
+            font=label_font(13),
             text_color=NAV_MUTED,
             wraplength=NAV_WIDTH - 28,
             justify="left",
-        ).pack(anchor="w")
+        )
+        self._sync_footer_label.pack(anchor="w")
+
+    def _resolve_sync_email(self) -> str:
+        from server_setup import load_sync_email
+
+        return (
+            self.store.data.billing_email.strip().lower()
+            or self._trust_email()
+            or load_sync_email()
+        )
+
+    def _align_sync_email_from_prefs(self) -> None:
+        from server_setup import load_sync_email
+
+        preferred = load_sync_email()
+        if not preferred:
+            return
+        current = self.store.data.billing_email.strip().lower()
+        if current == preferred:
+            return
+        self.store.data.billing_email = preferred
+        self._remember_trust_email(preferred)
+        try:
+            self.store.save()
+        except VaultStoreError as exc:
+            self.status_var.set(str(exc))
+
+    def _refresh_sync_footer(self) -> None:
+        label = self._sync_footer_label
+        if label is None or not label.winfo_exists():
+            return
+        label.configure(text=self._sync_footer_text())
 
     def _sync_footer_text(self) -> str:
-        email = self.store.data.billing_email.strip().lower()
-        if email:
-            return "Backed up and up to date"
-        return "Pair a phone to back up"
+        email = self._resolve_sync_email()
+        if not email:
+            return "Pair a phone to back up"
+        base = "Backed up and up to date"
+        if self._last_sync_summary:
+            return f"{base}\n{self._last_sync_summary}"
+        return base
 
     def _modern_nav_host(self, active: str) -> ctk.CTkScrollableFrame:
         """Sidebar plus a scrollable main column for non-vault screens."""
@@ -1140,7 +1245,7 @@ class PasswordManagerApp(ctk.CTk):
             ctk.CTkLabel(
                 main,
                 text="Passwords",
-                font=ctk.CTkFont(size=26, weight="bold"),
+                font=display_font(26),
                 text_color=TEXT,
             ).grid(row=0, column=0, sticky="w", padx=20, pady=(16, 8))
             self.search_entry = self._field(
@@ -1215,6 +1320,9 @@ class PasswordManagerApp(ctk.CTk):
             self._idle_bindings = True
         self._reset_idle_lock()
         self._schedule_totp_tick()
+        self._refresh_sync_footer()
+        if self._resolve_sync_email():
+            self.after(900, self._sync_shared_vault)
 
     def _build_account_form(self) -> None:
         if self.form_frame is None:
@@ -2120,7 +2228,7 @@ class PasswordManagerApp(ctk.CTk):
         if not self.store._master_password:
             self.status_var.set("Unlock the vault before syncing.")
             return
-        email = self.store.data.billing_email.strip().lower()
+        email = self._resolve_sync_email()
         if not email:
             self._ask_sync_email()
             return
@@ -2137,7 +2245,7 @@ class PasswordManagerApp(ctk.CTk):
             wraplength=360,
             text_color=TEXT,
         ).pack(padx=20, pady=(20, 8))
-        email_var = tk.StringVar(value=self.store.data.billing_email)
+        email_var = tk.StringVar(value=self._resolve_sync_email())
         entry = ctk.CTkEntry(popup, textvariable=email_var, width=320, fg_color=FIELD)
         entry.pack(pady=8)
         entry.focus()
@@ -2153,8 +2261,18 @@ class PasswordManagerApp(ctk.CTk):
         self._btn(popup, "Sync", start, role="primary", width=120).pack(pady=12)
 
     def _run_shared_sync(self, email: str) -> None:
+        email = email.strip().lower()
+        self.store.data.billing_email = email
+        self._remember_trust_email(email)
+        try:
+            self.store.save()
+        except VaultStoreError as exc:
+            self.status_var.set(str(exc))
+            return
         master = self.store._master_password or ""
         self.status_var.set("Syncing the encrypted vault…")
+        self._last_sync_summary = "Syncing…"
+        self._refresh_sync_footer()
 
         def work() -> None:
             try:
@@ -2168,6 +2286,9 @@ class PasswordManagerApp(ctk.CTk):
 
     def _finish_shared_sync(self, message: str) -> None:
         self.status_var.set(message)
+        short = message.split(".")[0].strip()
+        self._last_sync_summary = short[:80] if short else ""
+        self._refresh_sync_footer()
         if self.account_list is not None and self.account_list.winfo_exists():
             self._refresh_account_list()
 
